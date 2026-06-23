@@ -1,0 +1,20 @@
+hilo-connect — Cuentas para demostración
+=========================================
+
+Abrir en el navegador: http://localhost:3000
+
+ADMIN (panel /admin)
+  Email:    admin@hilo-connect.local
+  Password: Admin1234!
+
+PROVEEDOR aprobado (panel /proveedor)
+  Email:    proveedor@hilo-connect.local
+  Password: Proveedor1234!
+
+CLIENTE (cuenta /cuenta/pedidos)
+  Email:    cliente@hilo-connect.local
+  Password: Cliente1234!
+
+PROVEEDOR pendiente (aprobar en /admin antes de entrar)
+  Email:    proveedor-pendiente@hilo-connect.local
+  Password: Pendiente1234!

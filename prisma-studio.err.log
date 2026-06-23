@@ -1,0 +1,41 @@
+Loaded Prisma config from prisma.config.ts.
+
+[Prisma Studio] Error [ERR_STREAM_UNABLE_TO_PIPE]: Cannot pipe to a closed or destroyed stream
+    at pipelineImpl (node:internal/streams/pipeline:264:15)
+    at node:stream/promises:31:5
+    at new Promise (<anonymous>)
+    at pipeline (node:stream/promises:20:10)
+    at Ror (C:\Users\lilip\Documents\hiloconecta-tienda\node_modules\prisma\build\index.js:4648:10029)
+    at Server.<anonymous> (C:\Users\lilip\Documents\hiloconecta-tienda\node_modules\prisma\build\index.js:4648:9221)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ERR_STREAM_UNABLE_TO_PIPE'
+}
+[Prisma Studio] Error [ERR_STREAM_UNABLE_TO_PIPE]: Cannot pipe to a closed or destroyed stream
+    at pipelineImpl (node:internal/streams/pipeline:264:15)
+    at node:stream/promises:31:5
+    at new Promise (<anonymous>)
+    at pipeline (node:stream/promises:20:10)
+    at Ror (C:\Users\lilip\Documents\hiloconecta-tienda\node_modules\prisma\build\index.js:4648:10029)
+    at Server.<anonymous> (C:\Users\lilip\Documents\hiloconecta-tienda\node_modules\prisma\build\index.js:4648:9221)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ERR_STREAM_UNABLE_TO_PIPE'
+}
+[Prisma Studio] Error [ERR_STREAM_PREMATURE_CLOSE]: Premature close
+    at ServerResponse.onclose (node:internal/streams/end-of-stream:171:30)
+    at ServerResponse.emit (node:events:520:35)
+    at emitCloseNT (node:_http_server:1075:10)
+    at Socket.onServerResponseClose (node:_http_server:288:5)
+    at Socket.emit (node:events:520:35)
+    at TCP.<anonymous> (node:net:346:12) {
+  code: 'ERR_STREAM_PREMATURE_CLOSE'
+}
+[Prisma Studio] Error [ERR_STREAM_UNABLE_TO_PIPE]: Cannot pipe to a closed or destroyed stream
+    at pipelineImpl (node:internal/streams/pipeline:264:15)
+    at node:stream/promises:31:5
+    at new Promise (<anonymous>)
+    at pipeline (node:stream/promises:20:10)
+    at Ror (C:\Users\lilip\Documents\hiloconecta-tienda\node_modules\prisma\build\index.js:4648:10029)
+    at Server.<anonymous> (C:\Users\lilip\Documents\hiloconecta-tienda\node_modules\prisma\build\index.js:4648:9221)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ERR_STREAM_UNABLE_TO_PIPE'
+}

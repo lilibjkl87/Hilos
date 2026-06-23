@@ -1,0 +1,303 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  PROVIDER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+  PENDING
+}
+
+enum SupplierStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum UnitOfSale {
+  METERS
+  KILOS
+  ROLLS
+  PIECES
+}
+
+enum StockStatus {
+  IN_STOCK
+  LOW_STOCK
+  OUT_OF_STOCK
+}
+
+enum OrderStatus {
+  PAID
+  CONFIRMED
+  PREPARING
+  SHIPPED
+  READY_FOR_PICKUP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CARD
+  SPEI
+  OXXO
+  CASH_ON_DELIVERY
+}
+
+enum DeliveryMethod {
+  HOME_DELIVERY
+  PICKUP
+}
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  passwordHash String
+  name         String
+  role         Role          @default(CUSTOMER)
+  status       AccountStatus @default(ACTIVE)
+  phone        String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  supplierProfile  SupplierProfile?
+  termsAcceptances TermsAcceptance[]
+  sessions         Session[]
+  auditLogs        AuditLog[]
+  orders           SimSale[]
+}
+
+/// Simple JWT session tracking (optional, helpful for "activity" demo)
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  issuedAt  DateTime  @default(now())
+  revokedAt DateTime?
+  ip        String?
+  userAgent String?
+}
+
+model SupplierProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  commercialName  String
+  legalName       String
+  rfc             String         @unique
+  fiscalAddress   String
+  status          SupplierStatus @default(PENDING)
+  approvedAt      DateTime?
+  rejectedAt      DateTime?
+  rejectionReason String?
+
+  paymentProofUrl String?
+  termsAcceptedAt DateTime?
+
+  subscription Subscription?
+  branches     Branch[]
+  products     Product[]
+  sales        SimSale[]
+}
+
+model Subscription {
+  id         String          @id @default(cuid())
+  supplierId String          @unique
+  supplier   SupplierProfile @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  planName  String    @default("MVP")
+  status    String    @default("ACTIVE") // simulated
+  renewedAt DateTime  @default(now())
+  expiresAt DateTime?
+}
+
+model Branch {
+  id         String          @id @default(cuid())
+  supplierId String
+  supplier   SupplierProfile @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  name   String
+  active Boolean @default(true)
+  phone  String?
+  hours  String?
+
+  address String
+  city    String
+  state   String
+  zip     String?
+  lat     Float?
+  lng     Float?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  inventory Inventory[]
+  sales     SimSale[]
+
+  @@index([supplierId])
+  @@index([state, city])
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  imageUrl    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products Product[]
+}
+
+model Product {
+  id         String          @id @default(cuid())
+  supplierId String
+  supplier   SupplierProfile @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  name         String
+  slug         String     @unique
+  description  String
+  color        String?
+  materialType String?
+  unit         UnitOfSale
+  active       Boolean    @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  images    ProductImage[]
+  inventory Inventory[]
+  saleItems SimSaleItem[]
+
+  @@index([supplierId])
+  @@index([categoryId])
+}
+
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  url       String
+  alt       String?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+}
+
+/// Inventory per branch with independent price/stock
+model Inventory {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branchId  String
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  priceCents Int
+  stock      Int
+  status     StockStatus @default(IN_STOCK)
+  active     Boolean     @default(true)
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@unique([productId, branchId])
+  @@index([branchId])
+}
+
+model TermsDocument {
+  id        String   @id @default(cuid())
+  version   String   @unique
+  title     String
+  content   String
+  createdAt DateTime @default(now())
+
+  acceptances TermsAcceptance[]
+}
+
+model TermsAcceptance {
+  id         String        @id @default(cuid())
+  userId     String
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  termsId    String
+  terms      TermsDocument @relation(fields: [termsId], references: [id], onDelete: Cascade)
+  acceptedAt DateTime      @default(now())
+  ip         String?
+}
+
+model SimSale {
+  id         String          @id @default(cuid())
+  supplierId String
+  supplier   SupplierProfile @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  branchId   String?
+  branch     Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  orderRef       String
+  customerEmail  String?
+  customerName   String?
+  customerUserId String?
+  customerUser   User?   @relation(fields: [customerUserId], references: [id], onDelete: SetNull)
+
+  // simulated money in cents
+  totalCents       Int
+  commissionRate   Float @default(0.10)
+  commissionCents  Int
+  supplierNetCents Int
+
+  status         OrderStatus    @default(PAID)
+  paymentMethod  PaymentMethod  @default(CARD)
+  deliveryMethod DeliveryMethod @default(HOME_DELIVERY)
+  shippingAddress Json?
+  paymentSummary  Json?
+  trackingCode    String?
+  statusNote      String?
+  statusUpdatedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  items SimSaleItem[]
+
+  @@index([supplierId, createdAt])
+  @@index([orderRef])
+  @@index([customerUserId])
+  @@index([customerEmail])
+}
+
+model SimSaleItem {
+  id        String  @id @default(cuid())
+  saleId    String
+  sale      SimSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantity       Int
+  unitPriceCents Int
+  lineTotalCents Int
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([action, createdAt])
+}
