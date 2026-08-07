@@ -15,6 +15,7 @@
     "db:push": "npx prisma db push",
     "db:seed": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs prisma/seed.ts",
     "db:check": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs scripts/check-db.ts",
+    "migrate:to-neon": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs scripts/migrate-local-to-neon.ts",
     "user:delete": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs scripts/delete-user.ts",
     "user:list": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs scripts/list-users.ts",
     "setup": "powershell -ExecutionPolicy Bypass -File scripts/setup.ps1",
