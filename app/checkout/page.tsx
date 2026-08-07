@@ -30,6 +30,13 @@ type CheckoutBranch = {
   lng: number;
 };
 
+type CustomerProfile = {
+  name: string;
+  email: string;
+  phone: string | null;
+  address: string | null;
+};
+
 export default function CheckoutPage() {
   const { items, subtotal, clearCart } = useCart();
   const { token, user, hydrated } = useAuth();
@@ -41,10 +48,13 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [savingFulfillment, setSavingFulfillment] = useState(false);
   const [fulfillmentSaved, setFulfillmentSaved] = useState(false);
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [orderCancelled, setOrderCancelled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fulfillmentError, setFulfillmentError] = useState<string | null>(null);
   const [branches, setBranches] = useState<CheckoutBranch[]>([]);
   const [branchesError, setBranchesError] = useState<string | null>(null);
+  const [savedAddress, setSavedAddress] = useState("");
 
   const shipping = subtotal >= 999 ? 0 : 99;
   const total = subtotal + (items.length > 0 ? shipping : 0);
@@ -56,6 +66,7 @@ export default function CheckoutPage() {
     calle: "",
     ciudad: "",
     cp: "",
+    direccionGuardada: "",
     entrega: "domicilio",
     sucursal: "",
     pago: "tarjeta",
@@ -66,15 +77,34 @@ export default function CheckoutPage() {
   });
 
   useEffect(() => {
-    if (user?.role === "CUSTOMER") {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setForm((f) => ({
-        ...f,
-        nombre: f.nombre || user.name,
-        email: f.email || user.email,
-      }));
-    }
-  }, [user]);
+    if (user?.role !== "CUSTOMER") return;
+    let alive = true;
+    apiFetch<CustomerProfile>("/customer/profile", { token: token ?? undefined })
+      .then((profile) => {
+        if (!alive) return;
+        const address = profile.address ?? "";
+        setSavedAddress(address);
+        setForm((f) => ({
+          ...f,
+          nombre: f.nombre || profile.name || user.name,
+          email: f.email || profile.email || user.email,
+          telefono: f.telefono || profile.phone || "",
+          calle: f.calle || address,
+          direccionGuardada: address,
+        }));
+      })
+      .catch(() => {
+        if (!alive) return;
+        setForm((f) => ({
+          ...f,
+          nombre: f.nombre || user.name,
+          email: f.email || user.email,
+        }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [token, user]);
 
   useEffect(() => {
     if (!done || !token || !orderId) return;
@@ -160,6 +190,25 @@ export default function CheckoutPage() {
       return false;
     }
     return true;
+  };
+
+  const paymentHelp: Record<string, { title: string; text: string }> = {
+    tarjeta: {
+      title: "Tarjeta",
+      text: "Se capturan datos de tarjeta y se valida el formato. Es una simulacion: no se realiza ningun cargo real.",
+    },
+    spei: {
+      title: "Transferencia SPEI",
+      text: "El sistema registra el pedido como pagado y muestra una referencia conceptual. En una integracion real se esperaria la confirmacion bancaria.",
+    },
+    oxxo: {
+      title: "OXXO",
+      text: "El sistema simula una orden de pago en efectivo. En una integracion real se generaria una referencia para pagar en tienda.",
+    },
+    contra_entrega: {
+      title: "Contra entrega",
+      text: "El pedido queda registrado para pagar al recibirlo. En este MVP se marca como pagado para poder continuar con entrega y seguimiento.",
+    },
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -250,6 +299,26 @@ export default function CheckoutPage() {
     }
   }
 
+  async function cancelOrder() {
+    if (!token || !orderId) return;
+    const ok = confirm("Cancelar esta compra? Se devolvera el inventario al proveedor.");
+    if (!ok) return;
+    setCancellingOrder(true);
+    setFulfillmentError(null);
+    try {
+      await apiFetch(`/customer/orders/${orderId}/cancel`, {
+        method: "POST",
+        token,
+      });
+      setOrderCancelled(true);
+      setFulfillmentSaved(false);
+    } catch (e: unknown) {
+      setFulfillmentError(e instanceof Error ? e.message : "No se pudo cancelar la compra");
+    } finally {
+      setCancellingOrder(false);
+    }
+  }
+
   if (done) {
     const selectedBranch = branches.find((b) => b.id === form.sucursal);
     return (
@@ -257,11 +326,16 @@ export default function CheckoutPage() {
         <div className="mx-auto max-w-2xl text-center">
           <CheckCircle className="mx-auto h-16 w-16 text-green-500" />
           <h1 className="mt-4 text-2xl font-bold text-brand-navy">
-            Pedido pagado
+            {orderCancelled ? "Pedido cancelado" : "Pedido pagado"}
           </h1>
           <p className="mt-2 text-gray-600">
             Tu numero de pedido es <strong>{orderId}</strong>.
           </p>
+          {orderCancelled && (
+            <p className="mt-4 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
+              La compra fue cancelada y el inventario se devolvio al proveedor.
+            </p>
+          )}
           {emailSent && form.email && (
             <p className="mt-4 flex items-center justify-center gap-2 text-sm text-green-700">
               <Mail className="h-4 w-4" />
@@ -333,9 +407,36 @@ export default function CheckoutPage() {
 
               {form.entrega === "domicilio" ? (
                 <div className="space-y-3">
+                  {savedAddress ? (
+                    <div className="rounded-lg border border-brand-gold/30 bg-brand-gold/10 p-4 text-sm">
+                      <p className="font-semibold text-brand-navy">
+                        Domicilio guardado
+                      </p>
+                      <p className="mt-1 text-gray-700">{savedAddress}</p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            calle: savedAddress,
+                            direccionGuardada: savedAddress,
+                            entrega: "domicilio",
+                          })
+                        }
+                        className="mt-3 rounded-md border border-brand-gold px-3 py-2 text-xs font-semibold text-brand-navy"
+                      >
+                        Usar este domicilio
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                      No tienes un domicilio guardado. Puedes capturarlo aqui o
+                      agregarlo desde tu perfil.
+                    </div>
+                  )}
                   <input
                     required
-                    placeholder="Calle y numero"
+                    placeholder="Calle, numero, colonia, referencias"
                     value={form.calle}
                     onChange={(e) => setForm({ ...form, calle: e.target.value })}
                     className="w-full rounded-lg border px-4 py-3 text-sm text-gray-900"
@@ -354,6 +455,12 @@ export default function CheckoutPage() {
                     onChange={(e) => setForm({ ...form, cp: e.target.value })}
                     className="w-full rounded-lg border px-4 py-3 text-sm text-gray-900"
                   />
+                  <Link
+                    href="/cuenta"
+                    className="inline-block text-xs font-semibold text-brand-magenta underline"
+                  >
+                    Editar domicilio guardado en mi perfil
+                  </Link>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -390,10 +497,22 @@ export default function CheckoutPage() {
               <button
                 type="button"
                 onClick={saveFulfillment}
-                disabled={savingFulfillment}
+                disabled={savingFulfillment || orderCancelled}
                 className="w-full rounded-lg bg-brand-magenta px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
               >
                 {savingFulfillment ? "Guardando..." : "Guardar entrega"}
+              </button>
+              <button
+                type="button"
+                onClick={cancelOrder}
+                disabled={cancellingOrder || orderCancelled}
+                className="w-full rounded-lg border border-red-200 bg-red-50 px-5 py-3 text-sm font-semibold text-red-700 disabled:opacity-60"
+              >
+                {orderCancelled
+                  ? "Compra cancelada"
+                  : cancellingOrder
+                    ? "Cancelando..."
+                    : "Cancelar mi compra"}
               </button>
 
               <div className="flex flex-wrap gap-3 pt-2">
@@ -550,6 +669,12 @@ export default function CheckoutPage() {
                     </label>
                   );
                 })}
+              </div>
+              <div className="rounded-lg border border-brand-gold/30 bg-brand-gold/10 px-4 py-3 text-sm text-gray-700">
+                <p className="font-semibold text-brand-navy">
+                  {paymentHelp[form.pago].title}
+                </p>
+                <p className="mt-1">{paymentHelp[form.pago].text}</p>
               </div>
               {form.pago === "tarjeta" && (
                 <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { ROLE_COOKIE } from "@/lib/auth-cookie";
+
+const ROLE_COOKIE = "hilo_role";
 
 export function middleware(request: NextRequest) {
   const role = request.cookies.get(ROLE_COOKIE)?.value;

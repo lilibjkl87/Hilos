@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import {
   BarChart3,
   Boxes,
+  FileText,
   LayoutDashboard,
   ShieldCheck,
   Store,
@@ -25,6 +26,7 @@ import { apiFetch } from "@/lib/api";
 import { formatPrice } from "@/lib/format";
 import { AdminCharts } from "@/components/admin/AdminCharts";
 import { AdminCatalogManager } from "@/components/admin/AdminCatalogManager";
+import { AdminSiteContentManager } from "@/components/admin/AdminSiteContentManager";
 
 type Dashboard = {
   suppliers: { total: number; pending: number; approved: number; rejected: number };
@@ -38,6 +40,12 @@ type Dashboard = {
   };
   salesByMonth: { month: string; totalCents: number }[];
   topSuppliers: { name: string; totalCents: number }[];
+  supplierUpdates: {
+    supplierId: string;
+    name: string;
+    lastUpdatedAt: string | null;
+    updatedLast7d: boolean;
+  }[];
 };
 
 type SupplierRow = {
@@ -45,6 +53,13 @@ type SupplierRow = {
   commercialName: string;
   legalName: string;
   rfc: string;
+  fiscalAddress: string;
+  costOfSaleRate: number;
+  commissionRate: number;
+  bankName: string | null;
+  bankAccountHolder: string | null;
+  bankAccountNumber: string | null;
+  bankClabe: string | null;
   status: "PENDING" | "APPROVED" | "REJECTED";
   paymentProofUrl?: string | null;
   user: {
@@ -61,13 +76,14 @@ type CustomerRow = {
   name: string;
   email: string;
   phone: string | null;
+  address: string | null;
   status: string;
   createdAt: string;
   orderCount: number;
 };
 
 type UsersTab = "proveedores" | "clientes";
-type AdminSection = "resumen" | "catalogo" | "usuarios";
+type AdminSection = "resumen" | "catalogo" | "contenido" | "usuarios";
 
 const supplierStatusCopy: Record<SupplierRow["status"], string> = {
   PENDING: "Pendiente de revision",
@@ -94,13 +110,16 @@ function accountStatusClass(status: string) {
 }
 
 export default function AdminPage() {
-  const { token, user } = useAuth();
+  const { token, user, hydrated } = useAuth();
   const searchParams = useSearchParams();
   const requestedSection = searchParams.get("section");
   const requestedProduct = searchParams.get("product");
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [financialForms, setFinancialForms] = useState<
+    Record<string, { costOfSalePct: string; commissionPct: string }>
+  >({});
   const [usersTab, setUsersTab] = useState<UsersTab>("proveedores");
   const [activeSection, setActiveSection] = useState<AdminSection>(
     requestedSection === "catalogo" || requestedProduct ? "catalogo" : "resumen"
@@ -121,6 +140,17 @@ export default function AdminPage() {
         apiFetch<Dashboard>("/admin/dashboard", { token }),
       ]);
       setSuppliers(rows);
+      setFinancialForms(
+        Object.fromEntries(
+          rows.map((supplier) => [
+            supplier.id,
+            {
+              costOfSalePct: String(Math.round(supplier.costOfSaleRate * 100)),
+              commissionPct: String(Math.round(supplier.commissionRate * 100)),
+            },
+          ])
+        )
+      );
       setCustomers(cust);
       setDashboard(dash);
     } catch (e: unknown) {
@@ -201,6 +231,43 @@ export default function AdminPage() {
     );
     if (!ok) return;
     await apiFetch(`/admin/suppliers/${id}`, { method: "DELETE", token });
+    await refresh();
+  }
+
+  if (!hydrated) {
+    return (
+      <>
+        <PageHeader title="Admin" subtitle="Cargando sesion" />
+        <div className="mx-auto max-w-3xl px-4 py-10 text-center text-gray-500">
+          Cargando sesion...
+        </div>
+      </>
+    );
+  }
+
+  async function saveSupplierFinancials(id: string) {
+    if (!token) return;
+    const form = financialForms[id];
+    if (!form) return;
+    const costOfSalePct = Number(form.costOfSalePct);
+    const commissionPct = Number(form.commissionPct);
+    if (
+      Number.isNaN(costOfSalePct) ||
+      Number.isNaN(commissionPct) ||
+      costOfSalePct < 0 ||
+      costOfSalePct > 100 ||
+      commissionPct < 0 ||
+      commissionPct > 100
+    ) {
+      setError("Los porcentajes deben estar entre 0 y 100.");
+      return;
+    }
+    setError(null);
+    await apiFetch(`/admin/suppliers/${id}/financials`, {
+      method: "PATCH",
+      token,
+      body: JSON.stringify({ costOfSalePct, commissionPct }),
+    });
     await refresh();
   }
 
@@ -299,6 +366,18 @@ export default function AdminPage() {
                 <Boxes className="h-4 w-4 text-brand-gold" />
                 Catalogo
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveSection("contenido")}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-left transition-colors ${
+                  activeSection === "contenido"
+                    ? "bg-white/10 text-white"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <FileText className="h-4 w-4 text-brand-gold" />
+                Contenido
+              </button>
               <Link
                 href="/admin/ganancias"
                 className="flex items-center gap-3 rounded-md px-3 py-2 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
@@ -309,7 +388,7 @@ export default function AdminPage() {
             </nav>
             <div className="mt-4 rounded-md border border-brand-magenta/30 bg-brand-magenta/10 p-3 text-xs text-white/70">
               <ShieldCheck className="mb-2 h-4 w-4 text-brand-magenta" />
-              Acciones administrativas: cuentas, catalogo, inventario y pedidos.
+              Acciones administrativas: cuentas, catalogo, inventario y comisiones.
             </div>
           </aside>
 
@@ -324,8 +403,8 @@ export default function AdminPage() {
                     Operacion del marketplace
                   </h2>
                   <p className="mt-1 text-sm text-white/65">
-                    Supervisa proveedores, clientes, catalogo, inventario,
-                    pedidos y comisiones.
+                    Supervisa proveedores, clientes, catalogo, inventario y
+                    comisiones.
                   </p>
                 </div>
                 <div className="rounded-md border border-brand-gold/40 bg-white/5 px-4 py-3 text-sm">
@@ -339,7 +418,7 @@ export default function AdminPage() {
             </section>
             {activeSection === "resumen" && (
               <>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
           <Card>
             <CardHeader>
               <CardTitle className="text-sm">Proveedores</CardTitle>
@@ -384,7 +463,7 @@ export default function AdminPage() {
           </Card>
           <Card>
             <CardHeader>
-              <CardTitle className="text-sm">Ventas (sim.)</CardTitle>
+              <CardTitle className="text-sm">Ingresos (sim.)</CardTitle>
             </CardHeader>
             <CardContent className="text-2xl font-bold text-brand-magenta">
               {formatPrice(stats.sales.totalCents / 100)}
@@ -393,18 +472,10 @@ export default function AdminPage() {
         </div>
 
         {dashboard && (
-          <div className="grid sm:grid-cols-3 gap-4 text-sm">
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-gray-500">Pedidos registrados</p>
-                <p className="text-xl font-bold text-brand-navy">
-                  {dashboard.sales.count}
-                </p>
-              </CardContent>
-            </Card>
+          <div className="grid sm:grid-cols-2 gap-4 text-sm">
             <Card className="border-brand-magenta/20">
               <CardContent className="pt-6">
-                <p className="text-gray-500">Tus ganancias (comisión 10%)</p>
+                <p className="text-gray-500">Tus ganancias (10% sobre utilidad)</p>
                 <p className="text-xl font-bold text-brand-magenta">
                   {formatPrice(dashboard.sales.commissionCents / 100)}
                 </p>
@@ -425,6 +496,51 @@ export default function AdminPage() {
         )}
 
         {dashboard && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Proveedores actualizados</CardTitle>
+              <CardDescription>
+                Se considera actualizado si movio precio o stock en los ultimos 7 dias.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              <table className="w-full text-sm text-gray-900">
+                <thead>
+                  <tr className="border-b text-left text-gray-500">
+                    <th className="py-2 pr-4">Proveedor</th>
+                    <th className="py-2 pr-4">Ultima actualizacion</th>
+                    <th className="py-2 pr-4">Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dashboard.supplierUpdates.map((row) => (
+                    <tr key={row.supplierId} className="border-b last:border-0">
+                      <td className="py-3 pr-4 font-semibold">{row.name}</td>
+                      <td className="py-3 pr-4 text-gray-600">
+                        {row.lastUpdatedAt
+                          ? new Date(row.lastUpdatedAt).toLocaleString("es-MX")
+                          : "Sin actualizaciones"}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <span
+                          className={`rounded-full px-2 py-1 text-xs font-semibold ${
+                            row.updatedLast7d
+                              ? "bg-green-100 text-green-700"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {row.updatedLast7d ? "Actualizado" : "Requiere revision"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        )}
+
+        {dashboard && (
           <AdminCharts
             salesByMonth={dashboard.salesByMonth}
             topSuppliers={dashboard.topSuppliers}
@@ -442,6 +558,12 @@ export default function AdminPage() {
         {activeSection === "catalogo" && (
         <section id="catalogo">
           <AdminCatalogManager token={token} initialProductSlug={requestedProduct} />
+        </section>
+        )}
+
+        {activeSection === "contenido" && (
+        <section id="contenido">
+          <AdminSiteContentManager token={token} />
         </section>
         )}
 
@@ -495,6 +617,9 @@ export default function AdminPage() {
                   <th className="py-2 pr-4">Contacto</th>
                   <th className="py-2 pr-4">RFC</th>
                   <th className="py-2 pr-4">Email</th>
+                  <th className="py-2 pr-4">Cuenta transferencias</th>
+                  <th className="py-2 pr-4">Costo venta %</th>
+                  <th className="py-2 pr-4">Comision utilidad %</th>
                   <th className="py-2 pr-4">Estado</th>
                   <th className="py-2 pr-4">Cuenta</th>
                   <th className="py-2 pr-4">Acciones</th>
@@ -508,10 +633,86 @@ export default function AdminPage() {
                         {s.commercialName}
                       </p>
                       <p className="text-xs text-gray-500">{s.legalName}</p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        Direccion: {s.fiscalAddress}
+                      </p>
                     </td>
                     <td className="py-3 pr-4 text-gray-700">{s.user.name}</td>
                     <td className="py-3 pr-4 font-mono text-xs text-gray-900">{s.rfc}</td>
                     <td className="py-3 pr-4 text-gray-900">{s.user.email}</td>
+                    <td className="min-w-64 py-3 pr-4 text-xs text-gray-700">
+                      {s.bankName || s.bankAccountHolder || s.bankAccountNumber || s.bankClabe ? (
+                        <div className="space-y-1 rounded-md bg-gray-50 p-3">
+                          <p className="font-semibold text-gray-900">
+                            {s.bankName ?? "Banco no indicado"}
+                          </p>
+                          <p>Titular: {s.bankAccountHolder ?? "Sin titular"}</p>
+                          <p>Cuenta: {s.bankAccountNumber ?? "Sin cuenta"}</p>
+                          <p>CLABE: {s.bankClabe ?? "Sin CLABE"}</p>
+                        </div>
+                      ) : (
+                        <span className="text-gray-500">
+                          Sin cuenta registrada por el proveedor
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4">
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={
+                          financialForms[s.id]?.costOfSalePct ??
+                          String(Math.round(s.costOfSaleRate * 100))
+                        }
+                        onChange={(e) =>
+                          setFinancialForms((current) => ({
+                            ...current,
+                            [s.id]: {
+                              costOfSalePct: e.target.value,
+                              commissionPct:
+                                current[s.id]?.commissionPct ??
+                                String(Math.round(s.commissionRate * 100)),
+                            },
+                          }))
+                        }
+                        className="h-10 w-24 rounded-md border border-gray-300 px-3 text-gray-900"
+                      />
+                    </td>
+                    <td className="py-3 pr-4">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          value={
+                            financialForms[s.id]?.commissionPct ??
+                            String(Math.round(s.commissionRate * 100))
+                          }
+                          onChange={(e) =>
+                            setFinancialForms((current) => ({
+                              ...current,
+                              [s.id]: {
+                                costOfSalePct:
+                                  current[s.id]?.costOfSalePct ??
+                                  String(Math.round(s.costOfSaleRate * 100)),
+                                commissionPct: e.target.value,
+                              },
+                            }))
+                          }
+                          className="h-10 w-24 rounded-md border border-gray-300 px-3 text-gray-900"
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => saveSupplierFinancials(s.id)}
+                        >
+                          Guardar
+                        </Button>
+                      </div>
+                    </td>
                     <td className="py-3 pr-4">
                       <span
                         className={`rounded-full px-2 py-1 text-xs font-semibold ${supplierStatusClass[s.status]}`}
@@ -583,7 +784,7 @@ export default function AdminPage() {
                 ))}
                 {suppliers.length === 0 && !loading && (
                   <tr>
-                    <td className="py-10 text-center text-gray-500" colSpan={7}>
+                    <td className="py-10 text-center text-gray-500" colSpan={11}>
                       Sin proveedores
                     </td>
                   </tr>
@@ -597,7 +798,7 @@ export default function AdminPage() {
                   <th className="py-2 pr-4">Nombre</th>
                   <th className="py-2 pr-4">Email</th>
                   <th className="py-2 pr-4">Teléfono</th>
-                  <th className="py-2 pr-4">Pedidos</th>
+                  <th className="py-2 pr-4">Direccion</th>
                   <th className="py-2 pr-4">Registro</th>
                   <th className="py-2 pr-4">Estado</th>
                   <th className="py-2 pr-4">Acciones</th>
@@ -611,7 +812,9 @@ export default function AdminPage() {
                     </td>
                     <td className="py-3 pr-4">{c.email}</td>
                     <td className="py-3 pr-4">{c.phone ?? "—"}</td>
-                    <td className="py-3 pr-4">{c.orderCount}</td>
+                    <td className="max-w-64 py-3 pr-4 text-gray-700">
+                      {c.address ?? "Sin direccion"}
+                    </td>
                     <td className="py-3 pr-4 whitespace-nowrap text-gray-600">
                       {new Date(c.createdAt).toLocaleDateString("es-MX")}
                     </td>

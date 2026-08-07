@@ -17,6 +17,11 @@ import {
 import { sendSimulatedEmail } from "./notifications";
 import { isImageUrl, storeProductImage } from "./upload";
 import {
+  defaultSiteContent,
+  siteContentList,
+  type SiteContentKey,
+} from "../lib/site-content";
+import {
   AccountStatus,
   DeliveryMethod,
   OrderStatus,
@@ -37,6 +42,16 @@ const paymentMethodByInput: Record<string, PaymentMethod> = {
   oxxo: PaymentMethod.OXXO,
   contra_entrega: PaymentMethod.CASH_ON_DELIVERY,
 };
+
+const siteContentKeySchema = z.enum(["home", "nosotros", "blog", "contacto"]);
+const siteContentInputSchema = z.object({
+  title: z.string().min(1).max(120),
+  subtitle: z.string().min(1).max(180),
+  heading: z.string().min(1).max(160),
+  body: z.string().min(1).max(1200),
+  secondaryBody: z.string().max(1200).optional().nullable(),
+  ctaLabel: z.string().max(120).optional().nullable(),
+});
 
 export const apiRouter = Router();
 
@@ -149,6 +164,7 @@ apiRouter.get(
           name: true,
           email: true,
           phone: true,
+          address: true,
           createdAt: true,
         },
       });
@@ -171,6 +187,7 @@ apiRouter.put(
         .object({
           name: z.string().min(2),
           phone: z.string().optional(),
+          address: z.string().min(8),
         })
         .parse(req.body);
 
@@ -179,12 +196,14 @@ apiRouter.put(
         data: {
           name: input.name,
           phone: input.phone?.trim() || null,
+          address: input.address.trim(),
         },
         select: {
           id: true,
           name: true,
           email: true,
           phone: true,
+          address: true,
           role: true,
           supplierProfile: { select: { id: true, status: true } },
         },
@@ -195,6 +214,7 @@ apiRouter.put(
         name: user.name,
         email: user.email,
         phone: user.phone,
+        address: user.address,
         role: user.role,
         supplierId: user.supplierProfile?.id ?? null,
         supplierStatus: user.supplierProfile?.status ?? null,
@@ -425,6 +445,76 @@ apiRouter.put(
   }
 );
 
+apiRouter.post(
+  "/customer/orders/:orderRef/cancel",
+  authRequired,
+  requireRole(Role.CUSTOMER),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const orderRef = String(req.params.orderRef);
+      const user = await prisma.user.findUnique({
+        where: { id: req.user!.id },
+        select: { email: true },
+      });
+      if (!user)
+        throw Object.assign(new Error("Usuario no encontrado"), { status: 404 });
+
+      const sales = await prisma.simSale.findMany({
+        where: {
+          orderRef,
+          OR: [{ customerUserId: req.user!.id }, { customerEmail: user.email }],
+        },
+        include: { items: true },
+      });
+      if (sales.length === 0)
+        throw Object.assign(new Error("Pedido no encontrado"), { status: 404 });
+
+      const lockedStatuses: OrderStatus[] = [
+        OrderStatus.SHIPPED,
+        OrderStatus.READY_FOR_PICKUP,
+        OrderStatus.DELIVERED,
+      ];
+      const locked = sales.some((sale) => lockedStatuses.includes(sale.status));
+      if (locked) {
+        throw Object.assign(
+          new Error("Este pedido ya esta en entrega y no puede cancelarse desde la cuenta."),
+          { status: 400 }
+        );
+      }
+
+      if (sales.every((sale) => sale.status === OrderStatus.CANCELLED)) {
+        res.json({ ok: true, orderRef, status: OrderStatus.CANCELLED });
+        return;
+      }
+
+      await prisma.$transaction(async (tx) => {
+        for (const sale of sales) {
+          if (sale.status !== OrderStatus.CANCELLED) {
+            for (const item of sale.items) {
+              await tx.inventory.updateMany({
+                where: { productId: item.productId },
+                data: { stock: { increment: item.quantity } },
+              });
+            }
+          }
+        }
+        await tx.simSale.updateMany({
+          where: { id: { in: sales.map((sale) => sale.id) } },
+          data: {
+            status: OrderStatus.CANCELLED,
+            statusNote: "Pedido cancelado por el cliente.",
+            statusUpdatedAt: new Date(),
+          },
+        });
+      });
+
+      res.json({ ok: true, orderRef, status: OrderStatus.CANCELLED });
+    } catch (e) {
+      next(e);
+    }
+  }
+);
+
 // ---------- Public catalog (client) ----------
 apiRouter.get("/catalog/categories", async (_req, res, next) => {
   try {
@@ -639,7 +729,14 @@ apiRouter.post("/catalog/checkout", optionalAuth, async (req: AuthedRequest, res
 
     const orderRef = `HC-${Date.now().toString(36).toUpperCase()}`;
     const sales: { id: string; supplierId: string; totalCents: number }[] = [];
-    const commissionRate = 0.1;
+    const supplierConfigs = new Map(
+      (
+        await prisma.supplierProfile.findMany({
+          where: { id: { in: [...bySupplier.keys()] } },
+          select: { id: true, costOfSaleRate: true, commissionRate: true },
+        })
+      ).map((supplier) => [supplier.id, supplier])
+    );
     const supplierEmails = new Map<string, { name: string; email: string }>();
     const paymentMethod =
       paymentMethodByInput[input.paymentMethod ?? "tarjeta"] ?? PaymentMethod.CARD;
@@ -669,7 +766,12 @@ apiRouter.post("/catalog/checkout", optionalAuth, async (req: AuthedRequest, res
         (sum, l) => sum + l.unitPriceCents * l.quantity,
         0
       );
-      const commissionCents = Math.round(totalCents * commissionRate);
+      const supplierConfig = supplierConfigs.get(supplierId);
+      const commissionRate = supplierConfig?.commissionRate ?? 0.1;
+      const costOfSaleRate = supplierConfig?.costOfSaleRate ?? 0.8;
+      const costOfSaleCents = Math.round(totalCents * costOfSaleRate);
+      const utilityCents = Math.max(0, totalCents - costOfSaleCents);
+      const commissionCents = Math.round(utilityCents * commissionRate);
       const supplierNetCents = totalCents - commissionCents;
 
       const sale = await prisma.simSale.create({
@@ -858,7 +960,88 @@ apiRouter.get("/catalog/products/:slug", async (req, res, next) => {
   }
 });
 
+// ---------- Editable site content ----------
+apiRouter.get("/site-content", async (_req, res, next) => {
+  try {
+    const existing = await prisma.siteContent.findMany({
+      orderBy: { label: "asc" },
+    });
+    const byKey = new Map(existing.map((row) => [row.key, row]));
+    res.json(
+      siteContentList.map((fallback) => byKey.get(fallback.key) ?? fallback)
+    );
+  } catch (e) {
+    next(e);
+  }
+});
+
+apiRouter.get("/site-content/:key", async (req, res, next) => {
+  try {
+    const key = siteContentKeySchema.parse(req.params.key) as SiteContentKey;
+    const row = await prisma.siteContent.findUnique({ where: { key } });
+    res.json(row ?? defaultSiteContent[key]);
+  } catch (e) {
+    next(e);
+  }
+});
+
 // ---------- Admin ----------
+apiRouter.get(
+  "/admin/site-content",
+  authRequired,
+  requireRole(Role.ADMIN),
+  async (_req, res, next) => {
+    try {
+      const existing = await prisma.siteContent.findMany({
+        orderBy: { label: "asc" },
+      });
+      const byKey = new Map(existing.map((row) => [row.key, row]));
+      res.json(
+        siteContentList.map((fallback) => byKey.get(fallback.key) ?? fallback)
+      );
+    } catch (e) {
+      next(e);
+    }
+  }
+);
+
+apiRouter.put(
+  "/admin/site-content/:key",
+  authRequired,
+  requireRole(Role.ADMIN),
+  async (req, res, next) => {
+    try {
+      const key = siteContentKeySchema.parse(req.params.key) as SiteContentKey;
+      const input = siteContentInputSchema.parse(req.body);
+      const fallback = defaultSiteContent[key];
+      const row = await prisma.siteContent.upsert({
+        where: { key },
+        update: {
+          title: input.title,
+          subtitle: input.subtitle,
+          heading: input.heading,
+          body: input.body,
+          secondaryBody: input.secondaryBody?.trim() || null,
+          ctaLabel: input.ctaLabel?.trim() || null,
+        },
+        create: {
+          key,
+          label: fallback.label,
+          title: input.title,
+          subtitle: input.subtitle,
+          heading: input.heading,
+          body: input.body,
+          secondaryBody: input.secondaryBody?.trim() || null,
+          ctaLabel: input.ctaLabel?.trim() || null,
+        },
+      });
+      res.json(row);
+    } catch (e) {
+      next(e);
+    }
+  }
+);
+
 apiRouter.get(
   "/admin/dashboard",
   authRequired,
@@ -871,6 +1054,8 @@ apiRouter.get(
         branchCount,
         salesAgg,
         recentSales,
+        allSalesFinancials,
+        supplierInventoryRows,
       ] = await Promise.all([
         prisma.supplierProfile.groupBy({
           by: ["status"],
@@ -890,8 +1075,42 @@ apiRouter.get(
           orderBy: { createdAt: "desc" },
           take: 120,
           include: {
-            supplier: { select: { commercialName: true } },
+            supplier: {
+              select: {
+                commercialName: true,
+                costOfSaleRate: true,
+                commissionRate: true,
+              },
+            },
           },
+        }),
+        prisma.simSale.findMany({
+          select: {
+            totalCents: true,
+            supplier: {
+              select: {
+                costOfSaleRate: true,
+                commissionRate: true,
+              },
+            },
+          },
+        }),
+        prisma.supplierProfile.findMany({
+          where: { status: SupplierStatus.APPROVED },
+          select: {
+            id: true,
+            commercialName: true,
+            products: {
+              select: {
+                inventory: {
+                  select: { updatedAt: true },
+                  orderBy: { updatedAt: "desc" },
+                  take: 1,
+                },
+              },
+            },
+          },
+          orderBy: { commercialName: "asc" },
         }),
       ]);
 
@@ -928,6 +1147,42 @@ apiRouter.get(
         .slice(0, 5)
         .map(([name, totalCents]) => ({ name, totalCents }));
 
+      const dashboardFinancials = allSalesFinancials.reduce(
+        (acc, sale) => {
+          const costOfSaleCents = Math.round(
+            sale.totalCents * sale.supplier.costOfSaleRate
+          );
+          const utilityCents = Math.max(0, sale.totalCents - costOfSaleCents);
+          const commissionCents = Math.round(
+            utilityCents * sale.supplier.commissionRate
+          );
+          acc.commissionCents += commissionCents;
+          acc.netCents += Math.max(0, sale.totalCents - commissionCents);
+          return acc;
+        },
+        { commissionCents: 0, netCents: 0 }
+      );
+
+      const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+      const now = Date.now();
+      const supplierUpdates = supplierInventoryRows.map((supplier) => {
+        const dates = supplier.products
+          .map((product) => product.inventory[0]?.updatedAt)
+          .filter((value): value is Date => !!value);
+        const lastUpdatedAt = dates.reduce<Date | null>((latest, value) => {
+          if (!latest || value > latest) return value;
+          return latest;
+        }, null);
+        return {
+          supplierId: supplier.id,
+          name: supplier.commercialName,
+          lastUpdatedAt: lastUpdatedAt?.toISOString() ?? null,
+          updatedLast7d: lastUpdatedAt
+            ? now - lastUpdatedAt.getTime() <= sevenDaysMs
+            : false,
+        };
+      });
+
       res.json({
         suppliers,
         productCount,
@@ -935,11 +1190,12 @@ apiRouter.get(
         sales: {
           count: salesAgg._count._all,
           totalCents: salesAgg._sum.totalCents ?? 0,
-          commissionCents: salesAgg._sum.commissionCents ?? 0,
-          netCents: salesAgg._sum.supplierNetCents ?? 0,
+          commissionCents: dashboardFinancials.commissionCents,
+          netCents: dashboardFinancials.netCents,
         },
         salesByMonth,
         topSuppliers,
+        supplierUpdates,
       });
     } catch (e) {
       next(e);
@@ -975,14 +1231,27 @@ apiRouter.get(
             supplierNetCents: true,
             totalCents: true,
             supplierId: true,
-            supplier: { select: { commercialName: true } },
+            supplier: {
+              select: {
+                commercialName: true,
+                costOfSaleRate: true,
+                commissionRate: true,
+              },
+            },
           },
         }),
         prisma.simSale.findMany({
           orderBy: { createdAt: "desc" },
           take: 100,
           include: {
-            supplier: { select: { id: true, commercialName: true } },
+            supplier: {
+              select: {
+                id: true,
+                commercialName: true,
+                costOfSaleRate: true,
+                commissionRate: true,
+              },
+            },
             branch: { select: { name: true, city: true } },
             items: {
               include: {
@@ -992,6 +1261,29 @@ apiRouter.get(
           },
         }),
       ]);
+
+      const ivaRate = 0.16;
+      const financialsForSale = (sale: {
+        totalCents: number;
+        supplier: { costOfSaleRate: number; commissionRate: number };
+      }) => {
+        const costOfSaleCents = Math.round(
+          sale.totalCents * sale.supplier.costOfSaleRate
+        );
+        const utilityCents = Math.max(0, sale.totalCents - costOfSaleCents);
+        const commissionRate = sale.supplier.commissionRate;
+        const commissionCents = Math.round(utilityCents * commissionRate);
+        const ivaOnCommissionCents = Math.round(commissionCents * ivaRate);
+        return {
+          grossCents: sale.totalCents,
+          costOfSaleCents,
+          marginCents: utilityCents,
+          commissionCents,
+          ivaOnCommissionCents,
+          supplierNetCents: Math.max(0, sale.totalCents - commissionCents),
+          commissionRate,
+        };
+      };
 
       const monthMap = new Map<
         string,
@@ -1003,6 +1295,9 @@ apiRouter.get(
           supplierId: string;
           name: string;
           commissionCents: number;
+          costOfSaleCents: number;
+          marginCents: number;
+          ivaOnCommissionCents: number;
           totalCents: number;
           supplierNetCents: number;
           commissionRateSum: number;
@@ -1024,6 +1319,7 @@ apiRouter.get(
       >();
 
       for (const sale of allForAgg) {
+        const money = financialsForSale(sale);
         const d = sale.createdAt;
         const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
         const m = monthMap.get(month) ?? {
@@ -1031,7 +1327,7 @@ apiRouter.get(
           totalCents: 0,
           count: 0,
         };
-        m.commissionCents += sale.commissionCents;
+        m.commissionCents += money.commissionCents;
         m.totalCents += sale.totalCents;
         m.count += 1;
         monthMap.set(month, m);
@@ -1041,16 +1337,22 @@ apiRouter.get(
           supplierId: sid,
           name: sale.supplier.commercialName,
           commissionCents: 0,
+          costOfSaleCents: 0,
+          marginCents: 0,
+          ivaOnCommissionCents: 0,
           totalCents: 0,
           supplierNetCents: 0,
           commissionRateSum: 0,
           count: 0,
           orderRefs: new Set<string>(),
         };
-        s.commissionCents += sale.commissionCents;
+        s.commissionCents += money.commissionCents;
+        s.costOfSaleCents += money.costOfSaleCents;
+        s.marginCents += money.marginCents;
+        s.ivaOnCommissionCents += money.ivaOnCommissionCents;
         s.totalCents += sale.totalCents;
-        s.supplierNetCents += sale.supplierNetCents;
-        s.commissionRateSum += sale.commissionRate;
+        s.supplierNetCents += money.supplierNetCents;
+        s.commissionRateSum += money.commissionRate;
         s.count += 1;
         s.orderRefs.add(sale.orderRef);
         supplierMap.set(sid, s);
@@ -1067,7 +1369,7 @@ apiRouter.get(
           orderRefs: new Set<string>(),
         };
         customer.totalCents += sale.totalCents;
-        customer.commissionCents += sale.commissionCents;
+        customer.commissionCents += money.commissionCents;
         customer.count += 1;
         customer.orderRefs.add(sale.orderRef);
         customerMap.set(customerKey, customer);
@@ -1094,6 +1396,9 @@ apiRouter.get(
             rank: index + 1,
             name: row.name,
             commissionCents: row.commissionCents,
+            ivaOnCommissionCents: row.ivaOnCommissionCents,
+            costOfSaleCents: row.costOfSaleCents,
+            marginCents: row.marginCents,
             totalCents: row.totalCents,
             supplierNetCents: row.supplierNetCents,
             count: row.count,
@@ -1103,8 +1408,8 @@ apiRouter.get(
               : 0,
             avgCommissionRate,
             adminSharePct:
-              row.totalCents > 0
-                ? Number(((row.commissionCents / row.totalCents) * 100).toFixed(1))
+              row.marginCents > 0
+                ? Number(((row.commissionCents / row.marginCents) * 100).toFixed(1))
                 : 0,
             incentive:
               index === 0
@@ -1114,6 +1419,31 @@ apiRouter.get(
                   : "En crecimiento: sugerir capacitacion y mejora de catalogo.",
           };
         });
+
+      const summaryTotals = allForAgg.reduce(
+        (acc, sale) => {
+          const money = financialsForSale(sale);
+          acc.grossCents += money.grossCents;
+          acc.costOfSaleCents += money.costOfSaleCents;
+          acc.marginCents += money.marginCents;
+          acc.platformEarningsCents += money.commissionCents;
+          acc.ivaOnCommissionCents += money.ivaOnCommissionCents;
+          acc.paidToSuppliersCents += money.supplierNetCents;
+          acc.commissionRateSum += money.commissionRate;
+          acc.count += 1;
+          return acc;
+        },
+        {
+          grossCents: 0,
+          costOfSaleCents: 0,
+          marginCents: 0,
+          platformEarningsCents: 0,
+          ivaOnCommissionCents: 0,
+          paidToSuppliersCents: 0,
+          commissionRateSum: 0,
+          count: 0,
+        }
+      );
 
       const topCustomers = [...customerMap.values()]
         .sort((a, b) => b.totalCents - a.totalCents)
@@ -1141,31 +1471,39 @@ apiRouter.get(
       res.json({
         summary: {
           orderCount: salesAgg._count._all,
-          grossCents: salesAgg._sum.totalCents ?? 0,
-          platformEarningsCents: salesAgg._sum.commissionCents ?? 0,
-          paidToSuppliersCents: salesAgg._sum.supplierNetCents ?? 0,
-          avgCommissionRate: salesAgg._avg.commissionRate ?? 0.1,
+          ...summaryTotals,
+          avgCommissionRate: summaryTotals.count
+            ? summaryTotals.commissionRateSum / summaryTotals.count
+            : 0.1,
         },
         commissionByMonth,
         bySupplier,
         topCustomers,
         sales: sales.map((sale) => ({
-          id: sale.id,
-          orderRef: sale.orderRef,
-          createdAt: sale.createdAt,
-          customerName: sale.customerName,
-          customerEmail: sale.customerEmail,
-          totalCents: sale.totalCents,
-          commissionCents: sale.commissionCents,
-          commissionRate: sale.commissionRate,
-          supplierNetCents: sale.supplierNetCents,
-          supplier: sale.supplier,
-          branch: sale.branch,
-          items: sale.items.map((i) => ({
-            quantity: i.quantity,
-            lineTotalCents: i.lineTotalCents,
-            product: i.product,
-          })),
+          ...(() => {
+            const money = financialsForSale(sale);
+            return {
+              id: sale.id,
+              orderRef: sale.orderRef,
+              createdAt: sale.createdAt,
+              customerName: sale.customerName,
+              customerEmail: sale.customerEmail,
+              totalCents: sale.totalCents,
+              costOfSaleCents: money.costOfSaleCents,
+              marginCents: money.marginCents,
+              commissionCents: money.commissionCents,
+              ivaOnCommissionCents: money.ivaOnCommissionCents,
+              commissionRate: money.commissionRate,
+              supplierNetCents: money.supplierNetCents,
+              supplier: sale.supplier,
+              branch: sale.branch,
+              items: sale.items.map((i) => ({
+                quantity: i.quantity,
+                lineTotalCents: i.lineTotalCents,
+                product: i.product,
+              })),
+            };
+          })(),
         })),
       });
     } catch (e) {
@@ -1209,6 +1547,7 @@ apiRouter.get(
           name: true,
           email: true,
           phone: true,
+          address: true,
           status: true,
           createdAt: true,
           _count: { select: { orders: true } },
@@ -1221,6 +1560,7 @@ apiRouter.get(
           name: c.name,
           email: c.email,
           phone: c.phone,
+          address: c.address,
           status: c.status,
           createdAt: c.createdAt,
           orderCount: c._count.orders,
@@ -1337,6 +1677,40 @@ apiRouter.post(
       });
 
       res.json({ ok: true, status: nextStatus });
+    } catch (e) {
+      next(e);
+    }
+  }
+);
+
+apiRouter.patch(
+  "/admin/suppliers/:id/financials",
+  authRequired,
+  requireRole(Role.ADMIN),
+  async (req, res, next) => {
+    try {
+      const id = String(req.params.id);
+      const input = z
+        .object({
+          costOfSalePct: z.number().min(0).max(100),
+          commissionPct: z.number().min(0).max(100),
+        })
+        .parse(req.body);
+
+      const supplier = await prisma.supplierProfile.update({
+        where: { id },
+        data: {
+          costOfSaleRate: input.costOfSalePct / 100,
+          commissionRate: input.commissionPct / 100,
+        },
+        select: {
+          id: true,
+          costOfSaleRate: true,
+          commissionRate: true,
+        },
+      });
+
+      res.json(supplier);
     } catch (e) {
       next(e);
     }
@@ -1723,6 +2097,44 @@ apiRouter.get(
         where: { id: supplierId },
         include: { branches: true },
       });
+      res.json(supplier);
+    } catch (e) {
+      next(e);
+    }
+  }
+);
+
+apiRouter.put(
+  "/provider/bank-account",
+  authRequired,
+  requireRole(Role.PROVIDER),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const supplierId = req.user?.supplierId;
+      if (!supplierId)
+        throw Object.assign(new Error("Proveedor inválido"), { status: 400 });
+
+      const input = z
+        .object({
+          bankName: z.string().trim().min(2).max(80),
+          bankAccountHolder: z.string().trim().min(2).max(120),
+          bankAccountNumber: z.string().trim().min(6).max(30),
+          bankClabe: z.string().trim().regex(/^\d{18}$/, "La CLABE debe tener 18 digitos"),
+        })
+        .parse(req.body);
+
+      const supplier = await prisma.supplierProfile.update({
+        where: { id: supplierId },
+        data: input,
+        select: {
+          id: true,
+          bankName: true,
+          bankAccountHolder: true,
+          bankAccountNumber: true,
+          bankClabe: true,
+        },
+      });
+
       res.json(supplier);
     } catch (e) {
       next(e);

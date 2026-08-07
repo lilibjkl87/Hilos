@@ -40,7 +40,7 @@ const emptyForm = (): ProductFormState => ({
 });
 
 export default function ProveedorProductosPage() {
-  const { token, user } = useAuth();
+  const { token, user, hydrated } = useAuth();
   const canView = user?.role === "PROVIDER" && !!token;
 
   const [categories, setCategories] = useState<Category[]>([]);
@@ -176,6 +176,17 @@ export default function ProveedorProductosPage() {
     if (!ok) return;
     await apiFetch(`/provider/products/${p.id}`, { method: "DELETE", token });
     await refresh();
+  }
+
+  if (!hydrated) {
+    return (
+      <>
+        <PageHeader title="Productos" subtitle="Cargando sesion" />
+        <div className="mx-auto max-w-3xl px-4 py-10 text-center text-gray-500">
+          Cargando sesion...
+        </div>
+      </>
+    );
   }
 
   if (!canView) {

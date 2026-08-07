@@ -25,7 +25,7 @@ export function AdminEarningsCharts({
   return (
     <div className="rounded-xl border bg-white p-4 h-72">
       <h3 className="text-sm font-semibold text-brand-navy mb-4">
-        Ganancias de plataforma por mes (comisión 10%)
+        Ganancias de plataforma por mes (comision sobre utilidad)
       </h3>
       {data.length === 0 ? (
         <p className="text-sm text-gray-500 py-16 text-center">

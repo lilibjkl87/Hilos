@@ -67,6 +67,7 @@ model User {
   role         Role          @default(CUSTOMER)
   status       AccountStatus @default(ACTIVE)
   phone        String?
+  address      String?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -104,6 +105,12 @@ model SupplierProfile {
 
   paymentProofUrl String?
   termsAcceptedAt DateTime?
+  costOfSaleRate  Float  @default(0.80)
+  commissionRate  Float  @default(0.10)
+  bankName        String?
+  bankAccountHolder String?
+  bankAccountNumber String?
+  bankClabe       String?
 
   subscription Subscription?
   branches     Branch[]
@@ -237,6 +244,19 @@ model TermsAcceptance {
   terms      TermsDocument @relation(fields: [termsId], references: [id], onDelete: Cascade)
   acceptedAt DateTime      @default(now())
   ip         String?
+}
+
+model SiteContent {
+  key           String   @id
+  label         String
+  title         String
+  subtitle      String
+  heading       String
+  body          String
+  secondaryBody String?
+  ctaLabel      String?
+  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @default(now())
 }
 
 model SimSale {

@@ -24,10 +24,31 @@ const AuthContext = createContext<AuthState | null>(null);
 const TOKEN_KEY = "hilo-connect-token";
 const USER_KEY = "hilo-connect-user";
 
+function readStoredAuth() {
+  if (typeof window === "undefined") {
+    return { token: null, user: null, hydrated: false };
+  }
+  try {
+    const storedToken = window.localStorage.getItem(TOKEN_KEY);
+    const storedUser = window.localStorage.getItem(USER_KEY);
+    if (!storedToken || !storedUser) {
+      return { token: null, user: null, hydrated: true };
+    }
+    return {
+      token: storedToken,
+      user: JSON.parse(storedUser) as AuthUser,
+      hydrated: true,
+    };
+  } catch {
+    return { token: null, user: null, hydrated: true };
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const initialAuth = useMemo(() => readStoredAuth(), []);
+  const [token, setToken] = useState<string | null>(initialAuth.token);
+  const [user, setUser] = useState<AuthUser | null>(initialAuth.user);
+  const [hydrated, setHydrated] = useState(initialAuth.hydrated);
 
   useEffect(() => {
     try {

@@ -8,6 +8,7 @@ import {
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import bcrypt from "bcryptjs";
+import { siteContentList } from "../lib/site-content";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -58,6 +59,31 @@ function makeProductSeeds(
 }
 
 async function main() {
+  for (const content of siteContentList) {
+    await prisma.siteContent.upsert({
+      where: { key: content.key },
+      update: {
+        label: content.label,
+        title: content.title,
+        subtitle: content.subtitle,
+        heading: content.heading,
+        body: content.body,
+        secondaryBody: content.secondaryBody ?? null,
+        ctaLabel: content.ctaLabel ?? null,
+      },
+      create: {
+        key: content.key,
+        label: content.label,
+        title: content.title,
+        subtitle: content.subtitle,
+        heading: content.heading,
+        body: content.body,
+        secondaryBody: content.secondaryBody ?? null,
+        ctaLabel: content.ctaLabel ?? null,
+      },
+    });
+  }
+
   await prisma.simSaleItem.deleteMany();
   await prisma.simSale.deleteMany();
   await prisma.inventory.deleteMany();
@@ -131,6 +157,7 @@ async function main() {
       name: "Admin",
       role: Role.ADMIN,
       status: AccountStatus.ACTIVE,
+      address: "Oficina administrativa hilo-connect, CDMX",
     },
   });
 
@@ -145,6 +172,7 @@ async function main() {
       name: "Proveedor Demo",
       role: Role.PROVIDER,
       status: AccountStatus.ACTIVE,
+      address: "Av. Insurgentes Sur 1234, Del Valle, CDMX",
     },
   });
 
@@ -158,6 +186,10 @@ async function main() {
       status: SupplierStatus.APPROVED,
       approvedAt: new Date(),
       termsAcceptedAt: new Date(),
+      bankName: "BBVA",
+      bankAccountHolder: "Textiles del Centro S.A. de C.V.",
+      bankAccountNumber: "0123456789",
+      bankClabe: "012180001234567890",
     },
   });
 
@@ -172,6 +204,7 @@ async function main() {
       name: "Proveedor Pendiente",
       role: Role.PROVIDER,
       status: AccountStatus.PENDING,
+      address: "Av. Universidad 500, Monterrey, NL",
     },
   });
 
@@ -195,6 +228,7 @@ async function main() {
       role: Role.CUSTOMER,
       status: AccountStatus.ACTIVE,
       phone: "55 9876 5432",
+      address: "Calle Reforma 100, Centro, CDMX",
     },
   });
 
@@ -467,7 +501,9 @@ async function main() {
       };
     });
 
-    const commissionCents = Math.round(totalCents * commissionRate);
+    const costOfSaleCents = Math.round(totalCents * 0.8);
+    const utilityCents = Math.max(0, totalCents - costOfSaleCents);
+    const commissionCents = Math.round(utilityCents * commissionRate);
     const supplierNetCents = totalCents - commissionCents;
     const createdAt = new Date();
     createdAt.setDate(createdAt.getDate() - order.daysAgo);

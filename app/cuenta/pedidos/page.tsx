@@ -80,13 +80,32 @@ const PAYMENT_LABEL = {
 } as const;
 
 export default function MisPedidosPage() {
-  const { token, user } = useAuth();
+  const { token, user, hydrated } = useAuth();
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [openTracking, setOpenTracking] = useState<Record<string, boolean>>({});
+  const [cancellingRef, setCancellingRef] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const canView = user?.role === "CUSTOMER" && !!token;
+
+  async function loadOrders() {
+    if (!token) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const rows = await apiFetch<OrderRow[]>("/customer/orders", { token });
+      setOrders(rows);
+    } catch (e: unknown) {
+      setError(
+        e instanceof Error
+          ? `No se pudo actualizar el historial. ${e.message}`
+          : "No se pudo actualizar el historial."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (!canView) {
@@ -94,13 +113,39 @@ export default function MisPedidosPage() {
       setLoading(false);
       return;
     }
-    apiFetch<OrderRow[]>("/customer/orders", { token: token! })
-      .then(setOrders)
-      .catch((e: unknown) =>
-        setError(e instanceof Error ? e.message : "Error")
-      )
-      .finally(() => setLoading(false));
+    void loadOrders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canView, token]);
+
+  async function cancelOrder(orderRef: string) {
+    if (!token) return;
+    const ok = confirm("Cancelar esta compra? Se devolvera el inventario al proveedor.");
+    if (!ok) return;
+    setCancellingRef(orderRef);
+    setError(null);
+    try {
+      await apiFetch(`/customer/orders/${orderRef}/cancel`, {
+        method: "POST",
+        token,
+      });
+      await loadOrders();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "No se pudo cancelar el pedido");
+    } finally {
+      setCancellingRef(null);
+    }
+  }
+
+  if (!hydrated) {
+    return (
+      <>
+        <PageHeader title="Mis pedidos" subtitle="Cargando sesion" />
+        <div className="mx-auto max-w-2xl px-4 py-10 text-center text-gray-500">
+          Cargando sesion...
+        </div>
+      </>
+    );
+  }
 
   if (!canView) {
     return (
@@ -150,6 +195,12 @@ export default function MisPedidosPage() {
           orders.map((order) => {
             const firstLine = order.lines[0];
             const isTrackingOpen = openTracking[order.orderRef] ?? false;
+            const canCancel = ![
+              "CANCELLED",
+              "SHIPPED",
+              "READY_FOR_PICKUP",
+              "DELIVERED",
+            ].includes(order.status);
             return (
               <Card key={order.orderRef} className="overflow-hidden">
                 <CardHeader className="pb-3">
@@ -266,6 +317,23 @@ export default function MisPedidosPage() {
                           }`}
                         />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => cancelOrder(order.orderRef)}
+                        disabled={!canCancel || cancellingRef === order.orderRef}
+                        className="mt-2 flex w-full items-center justify-center rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {order.status === "CANCELLED"
+                          ? "Pedido cancelado"
+                          : cancellingRef === order.orderRef
+                            ? "Cancelando..."
+                            : "Cancelar compra"}
+                      </button>
+                      {!canCancel && order.status !== "CANCELLED" && (
+                        <p className="mt-2 text-xs text-gray-500">
+                          Ya no se puede cancelar desde la cuenta por el avance del pedido.
+                        </p>
+                      )}
                     </div>
                   </div>
 

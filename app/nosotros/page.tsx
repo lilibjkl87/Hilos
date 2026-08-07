@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { PageHeader } from "@/components/PageHeader";
 import { getAboutImage } from "@/lib/site-images";
+import { fetchSiteContent } from "@/lib/site-content-server";
 import { Award, Heart, Target, Users } from "lucide-react";
 
 const values = [
@@ -26,30 +27,30 @@ const values = [
   },
 ];
 
-export default function NosotrosPage() {
+export default async function NosotrosPage() {
+  const content = await fetchSiteContent("nosotros");
+
   return (
     <>
       <PageHeader
-        title="Nosotros"
-        subtitle="Tu aliado en insumos textiles desde 2010"
+        title={content.title}
+        subtitle={content.subtitle}
         breadcrumb={[{ label: "Inicio", href: "/" }, { label: "Nosotros" }]}
       />
       <div className="mx-auto max-w-7xl px-4 py-10">
         <div className="grid items-center gap-10 lg:grid-cols-2">
           <div>
             <h2 className="text-2xl font-bold text-brand-navy">
-              hilo-connect: conectamos tu produccion textil
+              {content.heading}
             </h2>
             <p className="mt-4 leading-relaxed text-gray-600">
-              Nacimos con la vision de centralizar el abasto de insumos textiles
-              para talleres y empresas. Hoy operamos una tienda en linea con un
-              catalogo amplio, pagos seguros y seguimiento de pedidos.
+              {content.body}
             </p>
-            <p className="mt-4 leading-relaxed text-gray-600">
-              Trabajamos con marcas nacionales e internacionales en hilos, telas,
-              herramientas y accesorios. Nuestro equipo tecnico te ayuda a elegir
-              el producto correcto para cada aplicacion.
-            </p>
+            {content.secondaryBody && (
+              <p className="mt-4 leading-relaxed text-gray-600">
+                {content.secondaryBody}
+              </p>
+            )}
           </div>
           <div className="relative aspect-video overflow-hidden rounded-2xl shadow-lg">
             <Image

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: hiloconecta-tienda
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install --include=dev && NODE_ENV=production npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: API_PORT
+        value: "4000"
+      - key: API_PROXY_TARGET
+        value: http://127.0.0.1:4000/api
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false

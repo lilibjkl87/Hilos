@@ -11,7 +11,6 @@ import { useAuth } from "@/context/AuthContext";
 import { apiFetch } from "@/lib/api";
 import { GeoPicker } from "@/components/GeoPicker";
 import { StateSelect } from "@/components/StateSelect";
-import { formatPrice } from "@/lib/format";
 
 type Branch = {
   id: string;
@@ -43,25 +42,32 @@ type SupplierMe = {
   id: string;
   commercialName: string;
   status: string;
+  bankName: string | null;
+  bankAccountHolder: string | null;
+  bankAccountNumber: string | null;
+  bankClabe: string | null;
   branches: Branch[];
 };
 
 export default function ProveedorPage() {
-  const { token, user } = useAuth();
+  const { token, user, hydrated } = useAuth();
   const [me, setMe] = useState<SupplierMe | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [salesSummary, setSalesSummary] = useState<{
-    count: number;
-    totalCents: number;
-    netCents: number;
-  } | null>(null);
   const [productCount, setProductCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [statsWarning, setStatsWarning] = useState<string | null>(null);
   const [branchOpen, setBranchOpen] = useState(false);
   const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
   const [branchSaving, setBranchSaving] = useState(false);
+  const [bankSaving, setBankSaving] = useState(false);
+  const [bankMessage, setBankMessage] = useState<string | null>(null);
   const [branchForm, setBranchForm] = useState(emptyBranchForm);
+  const [bankForm, setBankForm] = useState({
+    bankName: "",
+    bankAccountHolder: "",
+    bankAccountNumber: "",
+    bankClabe: "",
+  });
 
   const canView = user?.role === "PROVIDER" && !!token;
 
@@ -69,6 +75,12 @@ export default function ProveedorPage() {
     if (!token) return;
     const data = await apiFetch<SupplierMe>("/provider/me", { token });
     setMe(data);
+    setBankForm({
+      bankName: data.bankName ?? "",
+      bankAccountHolder: data.bankAccountHolder ?? "",
+      bankAccountNumber: data.bankAccountNumber ?? "",
+      bankClabe: data.bankClabe ?? "",
+    });
   }
 
   async function loadDashboard() {
@@ -84,18 +96,11 @@ export default function ProveedorPage() {
       return;
     }
     try {
-      const [sales, products] = await Promise.all([
-        apiFetch<{ summary: { count: number; totalCents: number; netCents: number } }>(
-          "/provider/sales",
-          { token }
-        ),
-        apiFetch<unknown[]>("/provider/products", { token }),
-      ]);
-      setSalesSummary(sales.summary);
+      const products = await apiFetch<unknown[]>("/provider/products", { token });
       setProductCount(products.length);
     } catch {
       setStatsWarning(
-        "No se pudieron cargar ventas o productos. Revisa la conexión e intenta recargar."
+        "No se pudieron cargar productos. Revisa la conexión e intenta recargar."
       );
     } finally {
       setLoading(false);
@@ -206,6 +211,28 @@ export default function ProveedorPage() {
     }
   }
 
+  async function saveBankAccount() {
+    if (!token) return;
+    setBankSaving(true);
+    setBankMessage(null);
+    setError(null);
+    try {
+      await apiFetch("/provider/bank-account", {
+        method: "PUT",
+        token,
+        body: JSON.stringify(bankForm),
+      });
+      setBankMessage("Cuenta para transferencias guardada.");
+      await loadMe();
+    } catch (e: unknown) {
+      setError(
+        e instanceof Error ? e.message : "No se pudo guardar la cuenta bancaria"
+      );
+    } finally {
+      setBankSaving(false);
+    }
+  }
+
   const stats = useMemo(() => {
     const branches = me?.branches ?? [];
     return {
@@ -214,12 +241,12 @@ export default function ProveedorPage() {
     };
   }, [me]);
 
-  if (canView && loading && !me) {
+  if (!hydrated || (canView && loading && !me)) {
     return (
       <>
-        <PageHeader title="Panel Proveedor" subtitle="Cargando…" />
+        <PageHeader title="Panel Proveedor" subtitle="Cargando..." />
         <div className="mx-auto max-w-7xl px-4 py-16 text-center text-gray-500">
-          Cargando tu panel…
+          Cargando tu panel...
         </div>
       </>
     );
@@ -278,7 +305,7 @@ export default function ProveedorPage() {
         {me?.status === "PENDING" && (
           <p className="text-sm text-amber-900 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
             Tu cuenta está <strong>pendiente de aprobación</strong>. Puedes
-            preparar sucursales y productos; las ventas públicas se activan cuando
+            preparar sucursales, productos e inventario; la cuenta queda lista cuando
             un administrador te apruebe en el panel admin.
           </p>
         )}
@@ -289,7 +316,7 @@ export default function ProveedorPage() {
           </p>
         )}
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-6 gap-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Card>
             <CardHeader>
               <CardTitle className="text-sm">Proveedor</CardTitle>
@@ -329,24 +356,6 @@ export default function ProveedorPage() {
               {productCount}
             </CardContent>
           </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">Pedidos</CardTitle>
-            </CardHeader>
-            <CardContent className="text-2xl font-bold text-brand-navy">
-              {salesSummary?.count ?? "—"}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">Ventas netas</CardTitle>
-            </CardHeader>
-            <CardContent className="text-2xl font-bold text-green-700">
-              {salesSummary
-                ? formatPrice(salesSummary.netCents / 100)
-                : "—"}
-            </CardContent>
-          </Card>
         </div>
 
         <div className="flex flex-wrap gap-3">
@@ -356,10 +365,74 @@ export default function ProveedorPage() {
           <Button asChild variant="outline">
             <Link href="/proveedor/inventario">Inventario por sucursal</Link>
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/proveedor/ventas">Ventas y comisiones</Link>
-          </Button>
         </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Cuenta para transferencias</CardTitle>
+            <CardDescription>
+              Datos bancarios donde el administrador puede pagarte las ventas.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Banco</Label>
+              <Input
+                value={bankForm.bankName}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, bankName: e.target.value })
+                }
+                placeholder="BBVA, Santander, Banorte..."
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Titular de la cuenta</Label>
+              <Input
+                value={bankForm.bankAccountHolder}
+                onChange={(e) =>
+                  setBankForm({
+                    ...bankForm,
+                    bankAccountHolder: e.target.value,
+                  })
+                }
+                placeholder="Nombre o razon social"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Numero de cuenta</Label>
+              <Input
+                value={bankForm.bankAccountNumber}
+                onChange={(e) =>
+                  setBankForm({
+                    ...bankForm,
+                    bankAccountNumber: e.target.value,
+                  })
+                }
+                placeholder="Cuenta para transferencia"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>CLABE interbancaria</Label>
+              <Input
+                value={bankForm.bankClabe}
+                onChange={(e) =>
+                  setBankForm({ ...bankForm, bankClabe: e.target.value })
+                }
+                placeholder="18 digitos"
+              />
+            </div>
+            {bankMessage && (
+              <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 md:col-span-2">
+                {bankMessage}
+              </p>
+            )}
+            <div className="md:col-span-2">
+              <Button onClick={saveBankAccount} disabled={bankSaving}>
+                {bankSaving ? "Guardando..." : "Guardar cuenta"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
 
         <Card>
           <CardHeader>

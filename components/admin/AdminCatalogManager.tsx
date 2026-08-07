@@ -93,6 +93,14 @@ function formatInventoryDate(value: string | null) {
   }).format(new Date(value));
 }
 
+function normalizeText(value: string) {
+  return value.trim().toLowerCase();
+}
+
+function branchLabel(branch: { name: string; city: string; state: string }) {
+  return `${branch.name} - ${branch.city}, ${branch.state}`;
+}
+
 export function AdminCatalogManager({
   token,
   initialProductSlug,
@@ -116,6 +124,8 @@ export function AdminCatalogManager({
     stock: "0",
     active: true,
   });
+  const [productSearch, setProductSearch] = useState("");
+  const [branchSearch, setBranchSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -125,11 +135,19 @@ export function AdminCatalogManager({
     () => products.find((p) => p.id === selectedId) ?? null,
     [products, selectedId]
   );
+  const productSearchMatchesSelected =
+    !!selectedProduct && normalizeText(selectedProduct.name) === normalizeText(productSearch);
 
   const supplierBranches = useMemo(() => {
     if (!selectedProduct) return [];
     return branches.filter((b) => b.supplier.id === selectedProduct.supplier.id);
   }, [branches, selectedProduct]);
+
+  const filteredProducts = useMemo(() => {
+    const query = normalizeText(productSearch);
+    if (!query) return products;
+    return products.filter((product) => normalizeText(product.name).includes(query));
+  }, [productSearch, products]);
 
   async function load(preferredSelectedId?: string) {
     setLoading(true);
@@ -177,7 +195,9 @@ export function AdminCatalogManager({
     });
     setSupplierId(product.supplier.id);
     setActive(product.active);
+    setProductSearch(product.name);
     const firstInventory = product.inventory[0];
+    setBranchSearch(firstInventory ? branchLabel(firstInventory.branch) : "");
     setInventoryForm({
       branchId: firstInventory?.branch.id ?? "",
       price: firstInventory ? String(firstInventory.priceCents / 100) : "0",
@@ -204,6 +224,8 @@ export function AdminCatalogManager({
   function startCreate() {
     setMode("create");
     setSelectedId("");
+    setProductSearch("");
+    setBranchSearch("");
     setForm(emptyForm());
     setSupplierId(suppliers[0]?.id ?? "");
     setActive(true);
@@ -254,12 +276,35 @@ export function AdminCatalogManager({
 
   function selectInventoryBranch(branchId: string) {
     const inventory = selectedProduct?.inventory.find((i) => i.branch.id === branchId);
+    const branch = supplierBranches.find((b) => b.id === branchId);
+    setBranchSearch(branch ? branchLabel(branch) : "");
     setInventoryForm({
       branchId,
       price: inventory ? String(inventory.priceCents / 100) : "0",
       stock: inventory ? String(inventory.stock) : "0",
       active: inventory?.active ?? true,
     });
+  }
+
+  function updateProductSearch(value: string) {
+    setProductSearch(value);
+    const match = products.find((product) => normalizeText(product.name) === normalizeText(value));
+    if (match) selectProduct(match.id);
+  }
+
+  function updateBranchSearch(value: string) {
+    setBranchSearch(value);
+    const normalizedValue = normalizeText(value);
+    const match = supplierBranches.find(
+      (branch) =>
+        normalizeText(branchLabel(branch)) === normalizedValue ||
+        normalizeText(branch.name) === normalizedValue
+    );
+    if (match) {
+      selectInventoryBranch(match.id);
+    } else {
+      setInventoryForm((current) => ({ ...current, branchId: "" }));
+    }
   }
 
   async function saveProduct() {
@@ -447,21 +492,26 @@ export function AdminCatalogManager({
               <Plus className="h-4 w-4" />
               Nuevo producto
             </Button>
-            <select
-              className="mt-2 flex h-10 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900"
-              value={selectedId}
-              onChange={(e) => selectProduct(e.target.value)}
-            >
-              <option value="">Selecciona...</option>
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
+            <Input
+              className="mt-2 bg-white text-gray-900"
+              list="admin-product-options"
+              value={productSearch}
+              onChange={(e) => updateProductSearch(e.target.value)}
+              placeholder="Escribe el producto"
+            />
+            <datalist id="admin-product-options">
+              {products.map((product) => (
+                <option key={product.id} value={product.name} />
               ))}
-            </select>
+            </datalist>
+            {productSearch && !productSearchMatchesSelected && (
+              <p className="mt-2 text-xs text-amber-700">
+                Escribe el nombre exacto de un producto existente.
+              </p>
+            )}
 
             <div className="mt-4 max-h-80 space-y-2 overflow-auto pr-1">
-              {products.map((p) => (
+              {filteredProducts.map((p) => (
                 <button
                   key={p.id}
                   type="button"
@@ -478,6 +528,11 @@ export function AdminCatalogManager({
                   </span>
                 </button>
               ))}
+              {filteredProducts.length === 0 && (
+                <p className="rounded-md border border-dashed border-gray-200 bg-white p-3 text-sm text-gray-500">
+                  No hay productos con ese texto.
+                </p>
+              )}
             </div>
           </div>
 
@@ -589,18 +644,23 @@ export function AdminCatalogManager({
                 <div className="mt-4 grid gap-4 md:grid-cols-4">
                   <div className="space-y-2 md:col-span-2">
                     <Label>Sucursal</Label>
-                    <select
-                      className="flex h-10 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900"
-                      value={inventoryForm.branchId}
-                      onChange={(e) => selectInventoryBranch(e.target.value)}
-                    >
-                      <option value="">Selecciona...</option>
-                      {supplierBranches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name} - {b.city}, {b.state}
-                        </option>
+                    <Input
+                      className="bg-white text-gray-900"
+                      list="admin-branch-options"
+                      value={branchSearch}
+                      onChange={(e) => updateBranchSearch(e.target.value)}
+                      placeholder="Escribe la sucursal"
+                    />
+                    <datalist id="admin-branch-options">
+                      {supplierBranches.map((branch) => (
+                        <option key={branch.id} value={branchLabel(branch)} />
                       ))}
-                    </select>
+                    </datalist>
+                    {branchSearch && !inventoryForm.branchId && (
+                      <p className="text-xs text-amber-700">
+                        Escribe una sucursal existente para poder guardar inventario.
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-2">
                     <Label>Precio MXN</Label>

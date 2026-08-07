@@ -11,6 +11,7 @@ import {
   fetchCatalogCategories,
   fetchCatalogProducts,
 } from "@/lib/catalog-server";
+import { fetchSiteContent } from "@/lib/site-content-server";
 import { CreditCard, PackageCheck, Truck } from "lucide-react";
 
 export default async function HomePage() {
@@ -19,6 +20,7 @@ export default async function HomePage() {
 
   const apiCategories = await fetchCatalogCategories().catch(() => []);
   const displayCategories = mergeCategoriesForDisplay(apiCategories);
+  const homeContent = await fetchSiteContent("home");
 
   try {
     catalogProducts = mapApiProducts(await fetchCatalogProducts());
@@ -33,7 +35,7 @@ export default async function HomePage() {
 
   return (
     <>
-      <Hero categories={displayCategories} />
+      <Hero categories={displayCategories} content={homeContent} />
       {dbWarning && (
         <div className="mx-auto max-w-7xl px-4 pt-4">
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">

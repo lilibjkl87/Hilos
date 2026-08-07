@@ -58,6 +58,7 @@ type CustomerProfileData = {
   name: string;
   email: string;
   phone: string | null;
+  address: string | null;
   createdAt: string;
 };
 
@@ -94,6 +95,7 @@ function CustomerProfile({
   const [profileForm, setProfileForm] = useState({
     name: user.name,
     phone: "",
+    address: "",
   });
   const [loading, setLoading] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -102,21 +104,32 @@ function CustomerProfile({
 
   useEffect(() => {
     let alive = true;
-    Promise.all([
+    Promise.allSettled([
       apiFetch<OrderRow[]>("/customer/orders", { token }),
       apiFetch<CustomerProfileData>("/customer/profile", { token }),
     ])
-      .then(([rows, profileData]) => {
+      .then(([ordersResult, profileResult]) => {
         if (!alive) return;
-        setOrders(rows);
-        setProfile(profileData);
-        setProfileForm({
-          name: profileData.name,
-          phone: profileData.phone ?? "",
-        });
-      })
-      .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : "Error");
+        if (ordersResult.status === "fulfilled") {
+          setOrders(ordersResult.value);
+        }
+        if (profileResult.status === "fulfilled") {
+          const profileData = profileResult.value;
+          setProfile(profileData);
+          setProfileForm({
+            name: profileData.name,
+            phone: profileData.phone ?? "",
+            address: profileData.address ?? "",
+          });
+        }
+        if (
+          ordersResult.status === "rejected" &&
+          profileResult.status === "rejected"
+        ) {
+          setError("No se pudo actualizar tu cuenta. Recarga la pagina o vuelve a iniciar sesion.");
+        } else {
+          setError(null);
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -137,7 +150,9 @@ function CustomerProfile({
     setProfileMessage(null);
     setError(null);
     try {
-      const updated = await apiFetch<AuthUser & { phone?: string | null }>(
+      const updated = await apiFetch<
+        AuthUser & { phone?: string | null; address?: string | null }
+      >(
         "/customer/profile",
         {
           method: "PUT",
@@ -145,13 +160,19 @@ function CustomerProfile({
           body: JSON.stringify({
             name: profileForm.name,
             phone: profileForm.phone || undefined,
+            address: profileForm.address,
           }),
         }
       );
       setAuth(token, updated);
       setProfile((current) =>
         current
-          ? { ...current, name: updated.name, phone: updated.phone ?? null }
+          ? {
+              ...current,
+              name: updated.name,
+              phone: updated.phone ?? null,
+              address: updated.address ?? null,
+            }
           : current
       );
       setProfileMessage("Perfil actualizado.");
@@ -194,6 +215,16 @@ function CustomerProfile({
                     setProfileForm({ ...profileForm, phone: e.target.value })
                   }
                   placeholder="55 0000 0000"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Direccion</Label>
+                <Input
+                  value={profileForm.address}
+                  onChange={(e) =>
+                    setProfileForm({ ...profileForm, address: e.target.value })
+                  }
+                  placeholder="Calle, numero, ciudad, estado"
                 />
               </div>
               <div>
@@ -375,6 +406,7 @@ function CuentaForm() {
     name: "",
     email: "",
     phone: "",
+    address: "",
     password: "",
   });
 
@@ -393,6 +425,12 @@ function CuentaForm() {
     if (nextUser.role === "ADMIN") return "/admin";
     if (nextUser.role === "PROVIDER") return "/proveedor";
     return redirectTo || "/cuenta";
+  }
+
+  function finishAuth(nextToken: string, nextUser: AuthUser) {
+    setAuth(nextToken, nextUser);
+    const destination = destinationFor(nextUser);
+    window.location.assign(destination);
   }
 
   if (user && token) {
@@ -439,8 +477,7 @@ function CuentaForm() {
           method: "POST",
           body: JSON.stringify({ email: form.email, password: form.password }),
         });
-        setAuth(res.token, res.user);
-        router.push(destinationFor(res.user));
+        finishAuth(res.token, res.user);
       } else {
         const res = await apiFetch<{ token: string; user: AuthUser }>(
           "/auth/register",
@@ -450,12 +487,12 @@ function CuentaForm() {
               name: form.name,
               email: form.email,
               phone: form.phone || undefined,
+              address: form.address,
               password: form.password,
             }),
           }
         );
-        setAuth(res.token, res.user);
-        router.push(destinationFor(res.user));
+        finishAuth(res.token, res.user);
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Error");
@@ -516,11 +553,22 @@ function CuentaForm() {
 
           {mode === "register" && (
             <div className="space-y-2">
-              <Label>Telefono (opcional)</Label>
+              <Label>Telefono</Label>
               <Input
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 placeholder="55 0000 0000"
+              />
+            </div>
+          )}
+
+          {mode === "register" && (
+            <div className="space-y-2">
+              <Label>Direccion</Label>
+              <Input
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                placeholder="Calle, numero, ciudad, estado"
               />
             </div>
           )}

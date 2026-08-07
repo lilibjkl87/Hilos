@@ -13,6 +13,7 @@ export const registerCustomerSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8),
   phone: z.string().min(7).optional(),
+  address: z.string().min(8, "La direccion es obligatoria"),
 });
 
 export const loginSchema = z.object({
@@ -70,6 +71,7 @@ export async function registerCustomer(input: z.infer<typeof registerCustomerSch
       name: input.name,
       email: input.email,
       phone: input.phone,
+      address: input.address,
       passwordHash: await hashPassword(input.password),
       role: Role.CUSTOMER,
       status: AccountStatus.ACTIVE,
@@ -126,4 +128,3 @@ export async function registerSupplier(input: z.infer<typeof registerSupplierSch
     supplierStatus: user.supplierProfile?.status,
   };
 }
-

@@ -1,29 +1,30 @@
 import Image from "next/image";
 import Link from "next/link";
 import { heroImage } from "@/lib/images";
+import { defaultSiteContent, type SiteContent } from "@/lib/site-content";
 import type { Category } from "@/lib/types";
 import { Package, Shield, Truck, WalletCards } from "lucide-react";
 
 type HeroProps = {
   categories: Category[];
+  content?: SiteContent;
 };
 
-export function Hero({ categories }: HeroProps) {
+export function Hero({ categories, content = defaultSiteContent.home }: HeroProps) {
   return (
     <section className="bg-white text-brand-navy">
       <div className="mx-auto max-w-7xl px-4 py-10 lg:py-14">
         <div className="grid items-center gap-10 lg:grid-cols-2 lg:gap-14">
           <div className="order-2 lg:order-1">
             <p className="text-xs font-semibold uppercase tracking-[0.25em] text-brand-magenta">
-              Conectamos tu produccion
+              {content.subtitle}
             </p>
             <h1 className="mt-3 text-3xl font-bold leading-tight md:text-4xl lg:text-5xl">
-              Todo lo que necesitas para tu{" "}
-              <span className="text-brand-magenta">produccion textil</span>
+              {content.title}{" "}
+              <span className="text-brand-magenta">{content.heading}</span>
             </h1>
             <p className="mt-4 text-lg text-brand-purple">
-              Hilos, herramientas y accesorios con pago seguro y envio a todo
-              Mexico.
+              {content.body}
             </p>
 
             <form
@@ -78,7 +79,7 @@ export function Hero({ categories }: HeroProps) {
               href="/productos"
               className="mt-8 inline-flex rounded-lg bg-brand-magenta px-6 py-3 text-sm font-semibold text-white ring-1 ring-brand-gold/30 transition-colors hover:bg-brand-magenta-dark"
             >
-              Explorar catalogo
+              {content.ctaLabel ?? "Explorar catalogo"}
             </Link>
           </div>
 

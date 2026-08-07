@@ -4,11 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "concurrently -k false -n web,api -c cyan,magenta \"npm run dev:web\" \"npm run dev:api\"",
-    "dev:web": "next dev",
-    "dev:api": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs watch server/index.ts",
-    "build": "next build",
+    "dev:web": "next dev --webpack",
+    "dev:api": "node --no-warnings node_modules/tsx/dist/cli.mjs watch server/index.ts",
+    "build": "next build --webpack",
     "start": "next start",
-    "start:api": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs server/index.ts",
+    "start:api": "node --no-warnings node_modules/tsx/dist/cli.mjs server/index.ts",
+    "start:prod": "node scripts/start-prod.mjs",
     "db:dev": "powershell -ExecutionPolicy Bypass -File scripts/db-dev.ps1",
     "db:stop": "npx prisma dev stop default",
     "db:push": "npx prisma db push",
@@ -19,6 +20,7 @@
     "setup": "powershell -ExecutionPolicy Bypass -File scripts/setup.ps1",
     "postinstall": "prisma generate",
     "dev:check": "powershell -ExecutionPolicy Bypass -File scripts/dev-check.ps1",
+    "flow:check": "node --env-file=.env --no-warnings node_modules/tsx/dist/cli.mjs scripts/flow-check.ts",
     "presentacion": "powershell -ExecutionPolicy Bypass -File scripts/iniciar-presentacion.ps1",
     "lint": "eslint"
   },
@@ -43,7 +45,8 @@
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "recharts": "^2.15.4",
-    "tailwind-merge": "^3.6.0"
+    "tailwind-merge": "^3.6.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

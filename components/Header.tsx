@@ -109,8 +109,8 @@ export function Header() {
                   <Link
                     href="/cuenta"
                     className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-gray-700 transition-colors hover:border-brand-magenta hover:text-brand-magenta"
-                    aria-label="Abrir cuenta y pedidos"
-                    title="Cuenta y pedidos"
+                    aria-label="Abrir cuenta"
+                    title="Cuenta"
                   >
                     <UserRound className="h-5 w-5" />
                     <span className="leading-tight">
@@ -118,7 +118,11 @@ export function Header() {
                         Hola, {user.name.split(" ")[0]}
                       </span>
                       <span className="flex items-center gap-1 text-sm font-bold">
-                        {user.role === "ADMIN" ? "Panel admin" : "Cuenta y pedidos"}
+                        {user.role === "ADMIN"
+                          ? "Panel admin"
+                          : user.role === "PROVIDER"
+                            ? "Panel proveedor"
+                            : "Cuenta y pedidos"}
                         <ChevronDown className="h-3.5 w-3.5" />
                       </span>
                     </span>
@@ -133,7 +137,7 @@ export function Header() {
                           Panel administrador
                         </Link>
                       )}
-                      {user.role !== "ADMIN" && (
+                      {user.role === "CUSTOMER" && (
                         <>
                           <Link
                             href="/cuenta"
@@ -262,7 +266,11 @@ export function Header() {
               <div className="rounded-lg border bg-gray-50 p-3">
                 <p className="text-xs text-gray-500">Hola, {user.name}</p>
                 <p className="font-bold text-brand-navy">
-                  {user.role === "ADMIN" ? "Panel administrador" : "Cuenta y pedidos"}
+                  {user.role === "ADMIN"
+                    ? "Panel administrador"
+                    : user.role === "PROVIDER"
+                      ? "Panel proveedor"
+                      : "Cuenta y pedidos"}
                 </p>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -275,7 +283,7 @@ export function Header() {
                     Panel administrador
                   </Link>
                 )}
-                {user.role !== "ADMIN" && (
+                {user.role === "CUSTOMER" && (
                   <>
                     <Link
                       href="/cuenta"

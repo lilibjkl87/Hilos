@@ -22,6 +22,9 @@ type SupplierCommissionRow = {
   rank: number;
   name: string;
   commissionCents: number;
+  ivaOnCommissionCents: number;
+  costOfSaleCents: number;
+  marginCents: number;
   totalCents: number;
   supplierNetCents: number;
   count: number;
@@ -49,7 +52,10 @@ type EarningsResponse = {
   summary: {
     orderCount: number;
     grossCents: number;
+    costOfSaleCents: number;
+    marginCents: number;
     platformEarningsCents: number;
+    ivaOnCommissionCents: number;
     paidToSuppliersCents: number;
     avgCommissionRate: number;
   };
@@ -68,7 +74,10 @@ type EarningsResponse = {
     customerName: string | null;
     customerEmail: string | null;
     totalCents: number;
+    costOfSaleCents: number;
+    marginCents: number;
     commissionCents: number;
+    ivaOnCommissionCents: number;
     commissionRate: number;
     supplierNetCents: number;
     supplier: { commercialName: string };
@@ -81,7 +90,7 @@ function pct(value: number) {
 }
 
 export default function AdminGananciasPage() {
-  const { token, user } = useAuth();
+  const { token, user, hydrated } = useAuth();
   const [data, setData] = useState<EarningsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -108,6 +117,17 @@ export default function AdminGananciasPage() {
     })();
   }, [canView, token]);
 
+  if (!hydrated) {
+    return (
+      <>
+        <PageHeader title="Ganancias" subtitle="Cargando sesion" />
+        <div className="mx-auto max-w-3xl px-4 py-10 text-center text-gray-500">
+          Cargando sesion...
+        </div>
+      </>
+    );
+  }
+
   if (!canView) {
     return (
       <>
@@ -130,7 +150,7 @@ export default function AdminGananciasPage() {
     <>
       <PageHeader
         title="Ganancias y comisiones"
-        subtitle={`Comision promedio del admin: ${ratePct}% por venta`}
+        subtitle={`Comision del admin: ${ratePct}% sobre la utilidad del proveedor`}
         breadcrumb={[
           { label: "Admin", href: "/admin" },
           { label: "Ganancias" },
@@ -144,23 +164,11 @@ export default function AdminGananciasPage() {
           </p>
         )}
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card className="border-brand-magenta/30 bg-brand-magenta-soft/50">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base text-brand-magenta">
-                <HandCoins className="h-4 w-4" />
-                Comision admin
-              </CardTitle>
-              <CardDescription>Lo que retiene la plataforma</CardDescription>
-            </CardHeader>
-            <CardContent className="text-3xl font-bold text-brand-navy">
-              {summary ? formatPrice(summary.platformEarningsCents / 100) : "-"}
-            </CardContent>
-          </Card>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Ventas brutas</CardTitle>
-              <CardDescription>Total cobrado en pedidos</CardDescription>
+              <CardTitle className="text-base">1. Ingreso bruto</CardTitle>
+              <CardDescription>Total cobrado en compras</CardDescription>
             </CardHeader>
             <CardContent className="text-2xl font-bold text-brand-navy">
               {summary ? formatPrice(summary.grossCents / 100) : "-"}
@@ -168,20 +176,50 @@ export default function AdminGananciasPage() {
           </Card>
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Pagado a proveedores</CardTitle>
-              <CardDescription>Neto despues de comision</CardDescription>
+              <CardTitle className="text-base">2. Costo de venta</CardTitle>
+              <CardDescription>Costo separado de la utilidad del proveedor</CardDescription>
             </CardHeader>
-            <CardContent className="text-2xl font-bold text-green-700">
-              {summary ? formatPrice(summary.paidToSuppliersCents / 100) : "-"}
+            <CardContent className="text-2xl font-bold text-brand-navy">
+              {summary ? formatPrice(summary.costOfSaleCents / 100) : "-"}
             </CardContent>
           </Card>
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Pedidos vendidos</CardTitle>
-              <CardDescription>Ordenes registradas</CardDescription>
+              <CardTitle className="text-base">3. Utilidad</CardTitle>
+              <CardDescription>Utilidad del proveedor antes de comision e IVA</CardDescription>
+            </CardHeader>
+            <CardContent className="text-2xl font-bold text-brand-magenta">
+              {summary ? formatPrice(summary.marginCents / 100) : "-"}
+            </CardContent>
+          </Card>
+          <Card className="border-brand-magenta/30 bg-brand-magenta-soft/50">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base text-brand-magenta">
+                <HandCoins className="h-4 w-4" />
+                4. Comision sobre utilidad
+              </CardTitle>
+              <CardDescription>Porcentaje configurado y calculado sobre utilidad</CardDescription>
             </CardHeader>
             <CardContent className="text-2xl font-bold text-brand-navy">
-              {summary?.orderCount ?? "-"}
+              {summary ? formatPrice(summary.platformEarningsCents / 100) : "-"}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">5. IVA 16% sobre comision</CardTitle>
+              <CardDescription>Impuesto calculado sobre la comision</CardDescription>
+            </CardHeader>
+            <CardContent className="text-2xl font-bold text-amber-700">
+              {summary ? formatPrice(summary.ivaOnCommissionCents / 100) : "-"}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">6. Pagar a proveedores</CardTitle>
+              <CardDescription>Ingreso bruto menos comision</CardDescription>
+            </CardHeader>
+            <CardContent className="text-2xl font-bold text-green-700">
+              {summary ? formatPrice(summary.paidToSuppliersCents / 100) : "-"}
             </CardContent>
           </Card>
         </div>
@@ -203,7 +241,8 @@ export default function AdminGananciasPage() {
                   </p>
                   <p className="text-sm text-gray-600">
                     Vendio {formatPrice(topSupplier.totalCents / 100)} y genero{" "}
-                    {formatPrice(topSupplier.commissionCents / 100)} para admin.
+                    {formatPrice(topSupplier.commissionCents / 100)} de comision
+                    sobre su utilidad.
                   </p>
                   <p className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
                     {topSupplier.incentive}
@@ -231,7 +270,7 @@ export default function AdminGananciasPage() {
                   </p>
                   <p className="text-sm text-gray-600">
                     Compro {formatPrice(topCustomer.totalCents / 100)} en{" "}
-                    {topCustomer.orderCount} pedido(s).
+                    {topCustomer.orderCount} compra(s).
                   </p>
                   <p className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
                     {topCustomer.incentive}
@@ -254,7 +293,7 @@ export default function AdminGananciasPage() {
             </CardTitle>
             <CardDescription>
               Calcula ventas, porcentaje que retiene admin, neto del proveedor e
-              incentivo sugerido.
+              incentivo sugerido. La comision se calcula sobre utilidad.
             </CardDescription>
           </CardHeader>
           <CardContent className="overflow-x-auto">
@@ -263,11 +302,13 @@ export default function AdminGananciasPage() {
                 <tr className="border-b text-left text-gray-500">
                   <th className="py-2 pr-4">Rank</th>
                   <th className="py-2 pr-4">Proveedor</th>
-                  <th className="py-2 pr-4">Pedidos</th>
-                  <th className="py-2 pr-4">Ventas</th>
-                  <th className="py-2 pr-4">% admin</th>
-                  <th className="py-2 pr-4">Comision admin</th>
-                  <th className="py-2 pr-4">Neto proveedor</th>
+                  <th className="py-2 pr-4">Compras</th>
+                  <th className="py-2 pr-4">Ingreso bruto</th>
+                  <th className="py-2 pr-4">Costo venta</th>
+                  <th className="py-2 pr-4">Utilidad</th>
+                  <th className="py-2 pr-4">Comision sobre utilidad</th>
+                  <th className="py-2 pr-4">IVA comision</th>
+                  <th className="py-2 pr-4">Pagar proveedor</th>
                   <th className="py-2 pr-4">Incentivo</th>
                 </tr>
               </thead>
@@ -280,14 +321,18 @@ export default function AdminGananciasPage() {
                     <td className="py-3 pr-4 font-semibold">{row.name}</td>
                     <td className="py-3 pr-4">{row.orderCount}</td>
                     <td className="py-3 pr-4">{formatPrice(row.totalCents / 100)}</td>
-                    <td className="py-3 pr-4">
-                      {pct(row.adminSharePct)}
-                      <span className="block text-xs text-gray-500">
-                        prom. {pct(row.avgCommissionRate * 100)}
-                      </span>
+                    <td className="py-3 pr-4">{formatPrice(row.costOfSaleCents / 100)}</td>
+                    <td className="py-3 pr-4 font-semibold text-brand-magenta">
+                      {formatPrice(row.marginCents / 100)}
                     </td>
                     <td className="py-3 pr-4 font-semibold text-brand-magenta">
                       {formatPrice(row.commissionCents / 100)}
+                      <span className="block text-xs font-normal text-gray-500">
+                        {pct(row.adminSharePct)} admin
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4 text-amber-700">
+                      {formatPrice(row.ivaOnCommissionCents / 100)}
                     </td>
                     <td className="py-3 pr-4 text-green-700">
                       {formatPrice(row.supplierNetCents / 100)}
@@ -299,8 +344,8 @@ export default function AdminGananciasPage() {
                 ))}
                 {!data?.bySupplier?.length && !loading && (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-gray-500">
-                      Sin datos. Completa pedidos desde checkout.
+                    <td colSpan={10} className="py-10 text-center text-gray-500">
+                      Sin datos. Completa compras desde checkout.
                     </td>
                   </tr>
                 )}
@@ -326,7 +371,7 @@ export default function AdminGananciasPage() {
                 <tr className="border-b text-left text-gray-500">
                   <th className="py-2 pr-4">Rank</th>
                   <th className="py-2 pr-4">Cliente</th>
-                  <th className="py-2 pr-4">Pedidos</th>
+                  <th className="py-2 pr-4">Compras</th>
                   <th className="py-2 pr-4">Compra total</th>
                   <th className="py-2 pr-4">Ticket promedio</th>
                   <th className="py-2 pr-4">Comision generada</th>
@@ -376,10 +421,10 @@ export default function AdminGananciasPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Award className="h-5 w-5 text-brand-magenta" />
-              Detalle por pedido
+              Detalle de comisiones
             </CardTitle>
             <CardDescription>
-              Cada fila muestra lo que se queda admin y lo que recibe el proveedor.
+              Cada fila muestra lo que retiene admin y lo que recibe el proveedor.
             </CardDescription>
           </CardHeader>
           <CardContent className="overflow-x-auto">
@@ -389,13 +434,16 @@ export default function AdminGananciasPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-gray-500">
-                    <th className="py-2 pr-4">Pedido</th>
+                    <th className="py-2 pr-4">Referencia</th>
                     <th className="py-2 pr-4">Fecha</th>
                     <th className="py-2 pr-4">Proveedor</th>
                     <th className="py-2 pr-4">Cliente</th>
-                    <th className="py-2 pr-4">Total</th>
-                    <th className="py-2 pr-4">Comision</th>
-                    <th className="py-2 pr-4">Neto prov.</th>
+                    <th className="py-2 pr-4">Ingreso bruto</th>
+                    <th className="py-2 pr-4">Costo venta</th>
+                    <th className="py-2 pr-4">Utilidad</th>
+                    <th className="py-2 pr-4">Comision sobre utilidad</th>
+                    <th className="py-2 pr-4">IVA comision</th>
+                    <th className="py-2 pr-4">Pagar proveedor</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -417,11 +465,20 @@ export default function AdminGananciasPage() {
                       <td className="py-3 pr-4">
                         {formatPrice(sale.totalCents / 100)}
                       </td>
+                      <td className="py-3 pr-4">
+                        {formatPrice(sale.costOfSaleCents / 100)}
+                      </td>
+                      <td className="py-3 pr-4 font-semibold text-brand-magenta">
+                        {formatPrice(sale.marginCents / 100)}
+                      </td>
                       <td className="py-3 pr-4 font-semibold text-brand-magenta">
                         {formatPrice(sale.commissionCents / 100)}
                         <span className="block text-xs font-normal text-gray-500">
                           {pct(sale.commissionRate * 100)}
                         </span>
+                      </td>
+                      <td className="py-3 pr-4 text-amber-700">
+                        {formatPrice(sale.ivaOnCommissionCents / 100)}
                       </td>
                       <td className="py-3 pr-4 text-green-700">
                         {formatPrice(sale.supplierNetCents / 100)}
@@ -430,8 +487,8 @@ export default function AdminGananciasPage() {
                   ))}
                   {!data?.sales?.length && (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-gray-500">
-                        Sin pedidos registrados.
+                      <td colSpan={10} className="py-10 text-center text-gray-500">
+                        Sin operaciones registradas.
                       </td>
                     </tr>
                   )}
